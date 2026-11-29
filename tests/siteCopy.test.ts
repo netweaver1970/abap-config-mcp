@@ -20,6 +20,7 @@ vi.mock("../src/tools/customizingEngine", () => ({
       return { STATUS: "ok", ROWS_PLANNED: 385 }
     }
     if (op === "create") return { STATUS: "ok", TRANSPORT: body.transport }
+    if (op === "retail_assortment") return { STATUS: "ok", DATA_JSON: JSON.stringify({ OBJECT: body.assortment, PLANNED: ["Merchandise category 0101 at assortment grade 1 (WRS6)"], RESULT: "written" }) }
     if (op === "site_copy_std") return { STATUS: "ok", MESSAGES: ["S RFM_SITE_MASTER 020: Business partner NEW1 is created"] }
     if (op === "site_parity") return { STATUS: "ok", DATA_JSON: JSON.stringify({ CHECKED: 10, SKIPPED: 0, COMPLETE: true, EQUAL: 5, NOTES: [],
       DIFFERING: [{ TABLE: "T320", FIELD: "WERKS", CLASS: "C", REF: 2, NEW: 0, FLAG: false },
@@ -62,7 +63,9 @@ describe("site_copy", () => {
   it("commit: plant, name, profile, standard copy and parity, the site data on the copier's request", async () => {
     const t = await text({ connectionId: "S4", refSite: "REF1", sites: [{ site: "NEW1", name: "New site" }], commit: true, createTransport: true })
     const ops = calls.map(c => c.operation)
-    expect(ops).toEqual(["site_check", "org_copy", "site_check", "create", "create", "site_copy_std", "site_parity"])
+    expect(ops).toEqual(["site_check", "org_copy", "site_check", "create", "create", "site_copy_std", "retail_assortment", "site_parity"])
+    expect(calls.find(c => c.operation === "retail_assortment")).toMatchObject({ assortment: "NEW1", ref_assortment: "REF1", commit: "X" })
+    expect(t).toContain("4. Assortment categories: ✓ 1 merchandise category of assortment REF1")
     const creates = calls.filter(c => c.operation === "create")
     expect(creates.map(c => c.table)).toEqual(["T001W", "RFM_SITE_C_WRF1"])
     expect(creates.every(c => c.transport === "DEVK900500" && c.transport_object === "TABU")).toBe(true)
@@ -80,7 +83,7 @@ describe("site_copy", () => {
     state.check = { ...freshCheck(), NEW_EXISTS: true, NEW_KUNNR: "NEW1", NEW_WRF1: true, NEW_PROFILE: true,
                     NEW_ADRNR: "0000000042", NEW_KNA1_ADRNR: "0000000042", NEW_NAME: "New site" }
     const t = await text({ connectionId: "S4", refSite: "REF1", sites: [{ site: "NEW1", name: "New site" }], commit: true, createTransport: true })
-    expect(calls.map(c => c.operation)).toEqual(["site_check", "site_parity"])
+    expect(calls.map(c => c.operation)).toEqual(["site_check", "retail_assortment", "site_parity"])
     expect(t).toContain("already a retail site")
     expect(t).not.toContain("To apply")
   })
@@ -104,6 +107,8 @@ describe("site_copy helpers", () => {
     expect(explainDifference(d("KNVV", 1, 0), [])).toBeUndefined()
     expect(explainDifference(d("RFM_SITE_C_WRF1", 0, 1), [])).toMatch(/plant profile/)
     expect(explainDifference(d("WRF1", 1, 0), [])).toBeUndefined()
+    expect(explainDifference(d("WSOF", 2, 0), [])).toMatch(/listing/)
+    expect(explainDifference(d("CKMLV", 1, 0), [])).toMatch(/material ledger/)
   })
 
   it("patches name and address, keeps the rest, and says when nothing changes", () => {

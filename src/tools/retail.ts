@@ -104,7 +104,7 @@ const SOTYP: Record<string, string> = { store: "A", dc: "B", general: "C", a: "A
 
 export interface AssortmentArgs {
   assortment: string; name?: string; type?: string; salesOrg?: string; distrChannel?: string; validFrom?: string
-  merchCats?: string[]; users?: string[]; commit?: boolean; autoDeploy?: boolean; icfPath?: string; connectionId?: string
+  merchCats?: string[]; users?: string[]; refAssortment?: string; commit?: boolean; autoDeploy?: boolean; icfPath?: string; connectionId?: string
 }
 
 export async function handleRetailAssortment(args: AssortmentArgs) {
@@ -116,7 +116,8 @@ export async function handleRetailAssortment(args: AssortmentArgs) {
   lines.push(commit ? `✏️  ASSORTMENT ${args.assortment.toUpperCase()}` : `📋 DRY RUN — assortment ${args.assortment.toUpperCase()} (SAP validates, then rolled back)`)
   const r = await engine(args.connectionId, { operation: "retail_assortment", assortment: args.assortment, name: args.name ?? "",
     sotyp: sotyp ?? "", vkorg: args.salesOrg ?? "", vtweg: args.distrChannel ?? "", valid_from: args.validFrom ?? "",
-    merch_cats: list(args.merchCats).join(","), users: list(args.users).join(","), commit: commit ? "X" : "" }, args.icfPath)
+    merch_cats: list(args.merchCats).join(","), users: list(args.users).join(","), ref_assortment: args.refAssortment ?? "",
+    commit: commit ? "X" : "" }, args.icfPath)
   lines.push(...writtenLines(r, commit, "Assortment"))
   if (!commit && r.STATUS === "ok" && (parse<Written>(r)?.PLANNED.length ?? 0) > 0) lines.push("", "To apply: run again with commit: true.")
   return text(lines.join("\n"))
@@ -239,6 +240,7 @@ export function registerRetailTools(server: McpServer): void {
       validFrom:    z.string().optional().describe("Valid-from date YYYYMMDD for a new assortment and new users (default: today)"),
       merchCats:    z.array(z.string()).optional().describe("Merchandise categories to add, e.g. [\"0101\", \"0102:2\"] (code:assortment grade, default grade 1)"),
       users:        z.array(z.string()).optional().describe("Sites to assign as users, e.g. [\"ZSC2\"]"),
+      refAssortment: z.string().optional().describe("Also add every merchandise category of this assortment, with its grade (e.g. a reference site's own assortment)"),
       commit:       z.boolean().optional().describe("Actually write (default: false = dry run validated by SAP)"),
       ...common,
     },

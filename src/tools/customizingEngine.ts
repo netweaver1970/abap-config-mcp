@@ -100,6 +100,7 @@ export interface EngineRequest {
   valid_from?: string
   merch_cats?: string         // retail_assortment: MATKL[:grade], comma-separated
   users?: string              // retail_assortment: sites, comma-separated
+  ref_assortment?: string     // retail_assortment: also add this assortment's merchandise categories
   matkl?: string              // retail_merchcat: new category; retail_article: its category
   ref_matkl?: string          // retail_merchcat
   ref_article?: string        // retail_article

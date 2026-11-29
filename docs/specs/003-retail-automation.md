@@ -90,9 +90,24 @@ Z1 = P), which retail_check now predicts; after `retail_assortment` added ZMCT1,
 the WLK1 row. MARC was not created for the assortment's sites; the articles listed before on this box
 have none either, and retail_check reports it.
 
-## 5. `site_copy` for distribution centres and site data
+## 5. `site_copy` for distribution centres and the site's assortment
 
-See "As built" below once tested.
+`site_copy` already passed the supplier flags for a DC (T001W-VLFKZ B). Tested now with the DC ANDC
+(BE01, profile ZDC) to ZDC1: grouping S100, roles S_CUVN; the partner has BPSITE, FLCU00/01 and
+FLVN00/01 like ANDC, supplier ZDC1 (LFA1 account group 0100, WERKS ZDC1), one shared address.
+
+The parity check found what SAP's copy leaves out: the merchandise categories of the reference's own
+assortment (WRS6 ANDC 5, ZDC1 0; the copy takes the site's merchandise categories, WRF6, not the
+assortment's). `site_copy` has a new step 4 for it: `retail_assortment` for the new site's
+assortment with the reference site's assortment as `ref_assortment` (also a new parameter,
+`refAssortment`, of the action), which adds the missing categories with their grades; a dry run
+validates it. After it, ZDC1 matches ANDC with no unexpected difference. Newly explained:
+WSOF (assortment modules, which a listing creates) and CKMLV/CKMLV_LOG (the material ledger record
+WB01 writes only when its material ledger fields are filled; 2BQE, made with WB01 without them, has
+none either). Plant request A4HK900283 (not released).
+
+The site's POS and replenishment settings live in WRF1 and its dependent site data, which SAP's copy
+takes over from the reference; nothing more was needed there.
 
 ## 6. `customizing_write(action: "retail_build")`
 
@@ -100,4 +115,5 @@ See "As built" below once tested.
 
 ## Left on S4
 
-ZMCT1, ZMCT2, article 262, assortment ZT_GEN1, WRS6 entries on ZSC2. Master data, no transport.
+ZMCT1, ZMCT2, article 262, assortment ZT_GEN1, WRS6 entries on ZSC2; DC ZDC1 (request A4HK900283).
+Master data, no transport, except the plant copy.

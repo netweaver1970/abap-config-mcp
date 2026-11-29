@@ -48,6 +48,7 @@ CLASS zcl_mcp_retail_engine DEFINITION
              valid_from  TYPE string,
              merch_cats  TYPE string,     " retail_assortment: MATKL or MATKL:grade, comma-separated
              users       TYPE string,     " retail_assortment: sites, comma-separated
+             ref_assortment TYPE string,  " retail_assortment: also add this assortment's merchandise categories
              matkl       TYPE string,     " retail_merchcat: new category; retail_article: its category
              ref_matkl   TYPE string,     " retail_merchcat: reference category
              ref_article TYPE string,     " retail_article
@@ -685,8 +686,24 @@ CLASS zcl_mcp_retail_engine IMPLEMENTATION.
       ENDIF.
     ENDIF.
 
-    " merchandise categories (WRS6)
-    LOOP AT split_list( is_req-merch_cats ) INTO DATA(lv_mc_in).
+    " merchandise categories (WRS6): the given ones and those of a reference assortment, with its grades
+    DATA(lt_mc_in) = split_list( is_req-merch_cats ).
+    DATA lt_mc_done TYPE stringtab.
+    IF is_req-ref_assortment IS NOT INITIAL.
+      DATA(lv_refa) = to_upper( condense( is_req-ref_assortment ) ).
+      IF count_of( iv_table = `WRS1` iv_where = |ASORT = { q( lv_refa ) }| ) = 0.
+        rs_resp-status = 'error'.
+        APPEND |retail_assortment stopped: reference assortment { lv_refa } does not exist (WRS1).| TO rs_resp-messages.
+        RETURN.
+      ENDIF.
+      LOOP AT rows_of( iv_table = `WRS6` iv_where = |ASORT = { q( lv_refa ) }| iv_max = 5000 ) INTO DATA(lt_r6).
+        DATA(lv_r6) = |{ value_of( it_fv = lt_r6 iv_field = `MATKL` ) }:{ value_of( it_fv = lt_r6 iv_field = `SSTUF` ) }|.
+        IF NOT line_exists( lt_mc_in[ table_line = lv_r6 ] ).
+          APPEND lv_r6 TO lt_mc_in.
+        ENDIF.
+      ENDLOOP.
+    ENDIF.
+    LOOP AT lt_mc_in INTO DATA(lv_mc_in).
       SPLIT lv_mc_in AT ':' INTO DATA(lv_mc) DATA(lv_grade).
       lv_mc = to_upper( lv_mc ).
       IF lv_grade IS INITIAL.
@@ -697,6 +714,10 @@ CLASS zcl_mcp_retail_engine IMPLEMENTATION.
         APPEND |retail_assortment stopped: merchandise category { lv_mc } does not exist (T023); create it first (retail_merchcat).| TO rs_resp-messages.
         RETURN.
       ENDIF.
+      IF line_exists( lt_mc_done[ table_line = lv_mc ] ).
+        CONTINUE.
+      ENDIF.
+      APPEND lv_mc TO lt_mc_done.
       IF count_of( iv_table = `WRS6` iv_where = |ASORT = { q( lv_asort ) } AND MATKL = { q( lv_mc ) }| ) > 0.
         APPEND |Merchandise category { lv_mc }: already in the assortment| TO rs_resp-messages.
         CONTINUE.

@@ -9,7 +9,9 @@
  *   3. SAP's standard copy from the reference site (RFM_SITE_COPY_FROM_REFSITE_RFC): business
  *      partner and customer, site master data, site assortment; then T001W on the customer address
  *      and the copied plant address deleted (engine operation site_copy_std)
- *   4. a parity check against the reference site (engine operation site_parity)
+ *   4. the merchandise categories of the reference site's own assortment (WRS6), which SAP's copy
+ *      leaves out: retail_assortment with the reference assortment (ZCL_MCP_RETAIL_ENGINE)
+ *   5. a parity check against the reference site (engine operation site_parity)
  * Everything goes through the engine (ZCL_MCP_SITE_ENGINE behind ZCL_MCP_CUST_ENGINE), so it works
  * the same in governed and legacy-adt mode.
  */
@@ -64,6 +66,8 @@ export function explainDifference(d: ParityCount, skip: string[]): string | unde
   if (d.TABLE === "WLK1") return "listings: list articles with customizing_write(action: \"retail_listing\")"
   if (d.TABLE === "RFM_SITE_C_WRF1" && d.REF === 0 && d.NEW === 1) return "the plant profile row site_copy writes; the reference was made without one (e.g. with WB01)"
   if (["KNVV", "KNVP"].includes(d.TABLE) && d.REF === 0 && d.NEW > 0) return "SAP's copy gives the site customer the site's sales area; the reference customer has none"
+  if (d.TABLE === "WSOF" && d.NEW < d.REF) return "assortment modules: a listing creates them (retail_listing)"
+  if (["CKMLV", "CKMLV_LOG"].includes(d.TABLE) && d.NEW === 0) return "the material ledger record WB01 writes when its material ledger fields are filled; SAP's site copy does not (sites made otherwise have none either)"
   return undefined
 }
 
@@ -249,18 +253,37 @@ export async function handleSiteCopy(args: SiteCopyArgs, extra?: { sessionId?: s
       say(`3. Standard copy: ✓`)
     }
 
-    // 4. parity with the reference
+    // 4. the merchandise categories of the reference's own assortment (SAP's copy leaves them out)
+    if (!c.NEW_EXISTS && !commit) {
+      say(`4. Assortment categories: would add the merchandise categories of assortment ${ref} to assortment ${spec.site} (WRS6)`)
+    } else if (Date.now() > deadline - 12_000) {
+      say(`4. Assortment categories: not run (out of time); run site_copy again`)
+    } else {
+      const r = await callEngine(args.connectionId, { operation: "retail_assortment", assortment: spec.site, ref_assortment: ref,
+        commit: commit ? "X" : "" }, args.icfPath)
+      const w = parse<{ PLANNED: string[]; RESULT: string }>(r)
+      const msgs = (r.MESSAGES ?? []).join(" ")
+      if (r.STATUS === "ok" && w && w.PLANNED.length === 0) say(`4. Assortment categories: ✓ assortment ${spec.site} has those of ${ref}`)
+      else if (r.STATUS === "ok" && w) {
+        if (!commit) todo = true
+        say(`4. Assortment categories: ${commit ? "✓" : "would add"} ${w.PLANNED.length} merchandise categor${w.PLANNED.length === 1 ? "y" : "ies"} of assortment ${ref} (WRS6)${commit ? "" : `; ${w.RESULT}`}`)
+      } else if (/does not exist/.test(msgs)) say(`4. Assortment categories: · skipped (${msgs})`)
+      else if (/not installed/.test(msgs)) say(`4. Assortment categories: · skipped: the engine's retail class (ZCL_MCP_RETAIL_ENGINE) is not installed`)
+      else say(`4. Assortment categories: ❌ ${msgs}`)
+    }
+
+    // 5. parity with the reference
     if (c.NEW_EXISTS || commit) {
       if (deadline - Date.now() < PARITY_MIN_MS) {
-        say(`4. Parity: not run (out of time); run site_copy again without commit to compare ${spec.site} with ${ref}`)
+        say(`5. Parity: not run (out of time); run site_copy again without commit to compare ${spec.site} with ${ref}`)
       } else {
         const r = await callEngine(args.connectionId, { operation: "site_parity", ref_site: ref, site: spec.site,
           skip: skip.join(","), budget_ms: Math.max(5_000, deadline - Date.now() - 5_000) }, args.icfPath)
         const p = parse<Parity>(r)
-        if (r.STATUS !== "ok" || !p) say(`4. Parity: ❌ ${(r.MESSAGES ?? []).join(" ")}`)
+        if (r.STATUS !== "ok" || !p) say(`5. Parity: ❌ ${(r.MESSAGES ?? []).join(" ")}`)
         else {
           const unexpected = p.DIFFERING.filter(d => !explainDifference(d, skip))
-          say(`4. Parity with ${ref}: ${p.CHECKED} table/field pairs on KUNNR/WERKS/ASORT/BWKEY${p.COMPLETE ? "" : " (stopped early: out of time)"}, ` +
+          say(`5. Parity with ${ref}: ${p.CHECKED} table/field pairs on KUNNR/WERKS/ASORT/BWKEY${p.COMPLETE ? "" : " (stopped early: out of time)"}, ` +
               `${p.EQUAL} with equal rows, ${p.DIFFERING.length} different, ${unexpected.length} unexpected`)
           for (const d of p.DIFFERING) {
             const why = explainDifference(d, skip)
@@ -290,7 +313,8 @@ export function registerSiteCopyTool(server: McpServer): void {
         "the customer address and the copied plant address is deleted. Ends with a parity check: row counts of the " +
         "reference and the new site in every table keyed on KUNNR, WERKS, ASORT or BWKEY, with the expected " +
         "differences explained. DRY RUN by default. Each step runs only when still missing, so a call that runs out " +
-        "of time is simply repeated. Listings (WLK1) are not copied: use retail_listing.",
+        "of time is simply repeated. It also adds the merchandise categories of the reference's own assortment (WRS6), " +
+        "which SAP's copy leaves out. Listings (WLK1) are not copied: use retail_listing.",
       inputSchema: {
         refSite:      z.string().describe("Reference retail site to copy from (T001W-VLFKZ set, with site master data WRF1)"),
         sites:        z.array(z.object({
