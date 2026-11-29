@@ -33,7 +33,7 @@ Since 2.1 the server starts in **governed mode** unless you say otherwise. It th
 | | `governed` (default) | `legacy-adt` |
 |---|---|---|
 | How it reaches SAP | only the engine's endpoint `/sap/bc/zmcp_cust` | ADT (`/sap/bc/adt`) and the engine |
-| Customizing and IMG: search, describe, read, diff, plan, copy, create, org copy, retail listing | yes | yes |
+| Customizing and IMG: search, describe, read, diff, plan, copy, create, org copy, retail listing, retail site copy | yes | yes |
 | Transports: list, find the request for an object, move objects with a dependency check | yes | yes, plus create, release, delete and change owner |
 | BW modelling objects | yes | yes |
 | Reading ABAP code: search, source, where-used, versions, packages, text elements, inactive objects, tables, syntax check, short dumps | yes, read-only, with S_DEVELOP display checked per object | yes |
@@ -88,7 +88,7 @@ The AI handles the full workflow autonomously: search → read → write → che
 | **Text elements** | 2 tools | Read/write selection screen texts, text symbols, and list headings |
 | **Packages** | 2 tools | Browse package contents grouped by type, create new packages |
 | **Debugging** | 7 tools | Attach debugger, set/delete breakpoints, step through code, inspect/change variables, call stack |
-| **Customizing & IMG** | 14 tools | Search IMG/SPRO, describe/read/diff/plan customizing, copy or delete config the SM30-standard way with governed transport recording, create new rows from explicit values, headless org-unit copy, retail article listing, bootstrap/cleanup the in-system engine — see **[docs/customizing-engine.md](docs/customizing-engine.md)** |
+| **Customizing & IMG** | 14 tools | Search IMG/SPRO, describe/read/diff/plan customizing, copy or delete config the SM30-standard way with governed transport recording, create new rows from explicit values, headless org-unit copy, retail site copy from a reference site, retail article listing, bootstrap/cleanup the in-system engine — see **[docs/customizing-engine.md](docs/customizing-engine.md)** |
 | **BW objects** | 8 tools | `bw_capabilities`, `bw_list`, `bw_read`, `bw_where_used` for every BW object type in BW's registry; `bw_create`, `bw_change`, `bw_activate`, `bw_delete` through BW's own ABAP APIs (InfoObjects so far), dry run by default, Workbench transport recording. BW 7.5 and BW/4HANA, detected at run time; never through ADT, so the same in both modes. Needs BW set up in the connection's client. |
 | **Operations** | 4 tools | Force re-login to heal a degraded ADT session, HANA and ABAP memory reports, install the in-system ABAP as local or transportable (`engine_deploy`) |
 
@@ -1613,6 +1613,28 @@ Parameters:
   commit        true to execute (default: dry run returning the prepared items)
   connectionId  System id
 → Returns: the prepared or executed listing items with SAP's messages
+```
+
+#### `site_copy`
+Create retail sites from a reference retail site without the GUI (WB01 cannot run headless, not even as a background batch-input job). Group action: `customizing_write(action: "site_copy")`. Per site, each step only when it is still missing, so a call that runs out of time is simply repeated:
+
+1. the plant with its customizing, through `org_copy` WERKS (SAP's entity copier, EC02);
+2. the site's name and street on T001W, and its plant profile row (`RFM_SITE_C_WRF1`, as in "Maintain Retail Site Parameters"), written directly with their keys recorded as R3TR TABU on the plant copy's request;
+3. SAP's standard copy from the reference site, `RFM_SITE_COPY_FROM_REFSITE_RFC` (the "Manage Retail Sites" copy): business partner and customer from the reference partner (grouping and roles from the plant profile's customizing, TWRF2), site master data, site assortment. T001W then uses the customer's address, as with WB01, and the plant address the entity copier made is deleted;
+4. a parity check: row counts of the reference and the new site in every table keyed on KUNNR, WERKS, ASORT or BWKEY, with the expected differences explained (WM warehouse T320, listings, the new site's sales area and plant profile row).
+
+Needs one retail site to copy from, and the engine's optional class `ZCL_MCP_SITE_ENGINE` (engine 0.12.0). Listings are not copied: use `retail_listing`. Dry run by default. Tested on S/4HANA 2025: a site in about 25 seconds, parity equal to the reference except the expected tables.
+
+```
+Parameters:
+  refSite          Reference retail site
+  sites            [{ site, name, street?, postalCode?, city? }, …]
+  commit           true to create (default: dry run)
+  createTransport  required on commit when a plant is copied: the entity copier creates its own request
+  transport        Customizing request for the site data when the plant exists already
+  skipTables       expected differences (default ["T320"])
+  connectionId     System id
+→ Returns: per site the steps done or planned, SAP's messages and the parity check
 ```
 
 #### `customizing_status`

@@ -123,7 +123,15 @@ sales-org view in the assortment's `VKORG` context) and forced a re-load. Load e
 
 ## 2. What does NOT work headlessly — and the exact walls
 
-### 2a. Sites (retail) — no headless greenfield API exists on this FPS
+### 2a. Sites (retail) — headless once one retail site exists
+
+**Update 29 Nov 2026:** with one retail site to copy from, sites are created headless with
+`customizing_write(action: "site_copy")`: org copy of the plant, the plant profile row
+(`RFM_SITE_C_WRF1`, which `RFM_SITE_COPY_FROM_REFSITE_RFC` needs and stops without: "Maintain
+plant profile for the plant"), then SAP's standard copy, which creates the partner, customer,
+WRF1 and site assortment. See docs/specs/002-site-copy.md. The first retail site still needs WB01
+in the GUI (or the routes below). What follows is the original finding, for the first site.
+
 - **All RFM site APIs are copy-from-reference** (`RFM_SITE_COPY_FROM_REFSITE_RFC`,
   `IF_RFM_SITE_MD~COPY_MASTER_DATA_BULK`) — and there are **zero existing retail sites**
   to copy from (every `T001W.VLFKZ` is blank), so the copy path can't bootstrap the first.

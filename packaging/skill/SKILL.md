@@ -104,6 +104,14 @@ program in SAP → `abap_debug(action: "stack")` / `abap_debug(action: "variable
    install or pull it with abapGit (or transport it); in legacy-adt mode ask before
    `admin(action: "engine_install")`. Its own documentation is at the top of class
    `ZCL_MCP_CUST_ENGINE` in SAP.
+
+**Retail sites (IS-Retail / S/4HANA Retail)**
+WB01 cannot run headless. With one retail site to copy from, use
+`customizing_write(action: "site_copy")` with `refSite` and `sites: [{ site, name }]`: dry run
+first, show the plan, then `commit: true, createTransport: true` after a yes. If it reports it
+ran out of time, run the same call again; finished steps are skipped. It ends with a parity
+check against the reference; report any difference marked ⚠. Then list articles with
+`customizing_write(action: "retail_listing")`.
 Writes go through the standard SM30/SM34 view runtime, so FK checks, change documents
 and transport recording happen as in a manual change.
 

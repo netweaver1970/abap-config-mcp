@@ -1,6 +1,6 @@
 # 002: `site_copy`, a headless retail site copy
 
-Status: backlog, 29 Nov 2026. Not started. Comes from a client project in which five retail sites were
+Status: built and tested on S4, 29 Nov 2026 (engine 0.12.0); see "As built" at the end. Comes from a client project in which five retail sites were
 built on the S/4HANA demo box (A4H/250) from one reference site without any GUI; the ABAP used there
 lives in that project, not here.
 
@@ -90,3 +90,44 @@ Engine flow per site:
 - A real run creates a site whose parity probe matches REF except the skip tables, reproducing the first
   site's result.
 - The playbook §2a says "headless once one retail site exists".
+
+## As built (29 Nov 2026, engine 0.12.0)
+
+SAP's standard copy works once the new plant has a plant profile row, so the action does not need
+the direct master-data writes of the recipe above:
+
+1. `org_copy` WERKS from the reference (unchanged engine path; the copier creates its own request).
+2. T001W NAME1 and STRAS (street: the reference's with the reference number replaced, unless given),
+   and the plant profile row `RFM_SITE_C_WRF1`: written directly through the engine's `create`
+   operation, keys recorded as R3TR TABU on the plant copy's request. Without that row
+   `RFM_SITE_COPY_FROM_REFSITE_RFC` stops with RFM_SITE_MASTER 001 "Maintain plant profile for the
+   plant". The row is the reference's own one when it has one, else built from its WRF1 values.
+   The maintenance view V_RFM_SITE_CUST2 exists, but it joins T001W, and the engine's view write
+   refuses it (no delivery class on the view).
+3. `site_copy_std` in the new optional class ZCL_MCP_SITE_ENGINE: `RFM_SITE_COPY_FROM_REFSITE_RFC`
+   creates the partner and customer (grouping and roles from TWRF2 for the plant profile: S110 /
+   S_CUST for ZSTO on S4, where the hand-made sites used Z110), KNA1-WERKS, WRF1, the site
+   assortment (WRS1/WRST/WRSZ) and the user entries in the reference's other assortments. Then
+   `RFM_SITE_ADDRESS_UPDATE` points T001W at the customer address, the copier's CA01 plant address
+   is deleted through its only reference (ADDR_DELETE), and a T001W reference to the customer
+   address is added (group BP, owner X), as SAP's own address BAdI does. That closes the orphan
+   address point.
+4. `site_parity`: the probe above. On S4 ZSC2 (from 2BQE) matches except T320 (skipped), WLK1
+   (listings), KNVV/KNVP (SAP's copy gives the site customer the site's sales area; 2BQE's has none)
+   and RFM_SITE_C_WRF1 (2BQE was made with WB01 and has no row). The same check reproduces the 2HLW
+   result: equal to 2BQE except T320.
+
+The direct-write fallback of the recipe was not built: the standard route exists on every release
+with RFM sites, and where `RFM_SITE_COPY_FROM_REFSITE_RFC` is missing the action says so and stops.
+Tier 1, like `org_copy`. Works the same in governed and legacy-adt mode.
+
+Tested on A4H/250: ZSC1 step by step (the probe that found the profile row), ZSC2 and ZSC3 through
+the action in one call of about 24 s each (ZSC3 with its own city and postal code, on the final
+engine), a repeat run (every step skipped, parity only), a dry run of two sites in governed mode, and
+a dry-run comparison of 2HLW. Test sites ZSC1, ZSC2 and ZSC3 stay on the demo box; their requests
+are A4HK900275, A4HK900277 and A4HK900279 (not released).
+
+On CAR (SAP_BASIS 757, no T001W: its ERP tables live in a separate schema) the class first failed at
+run time: it compiled in the abapGit pull but the static SELECTs on T001W/KNA1/KSSK/AUSP made the
+program unusable. Every ERP table is now read dynamically, the class activates and runs on CAR, and
+site_* there answers that the system has no plants.

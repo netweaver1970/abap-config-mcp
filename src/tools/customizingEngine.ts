@@ -29,6 +29,7 @@ import { getWriterSource, WRITER_REPORT_NAME, WRITER_REPORT_URL } from "../abap/
 import { SCOPE_BATCH_CLASS_NAME, SCOPE_BATCH_CLASS_URL, SCOPE_BATCH_MIN_BASIS, getScopeBatchSource, basisSupportsScopeBatch } from "../abap/zcl_mcp_scope_batch"
 import { BW_ENGINE_CLASS_NAME, BW_ENGINE_CLASS_URL, getBwEngineSource } from "../abap/zcl_mcp_bw_engine"
 import { ABAP_ENGINE_CLASS_NAME, ABAP_ENGINE_CLASS_URL, getAbapEngineSource } from "../abap/zcl_mcp_abap_engine"
+import { SITE_ENGINE_CLASS_NAME, SITE_ENGINE_CLASS_URL, getSiteEngineSource } from "../abap/zcl_mcp_site_engine"
 import { runSql, tableRows, col, type ResolvedMaint } from "./customizing"
 import { customizingSource, ddicDescribe } from "./customizingSource"
 import { selectTransport, rememberTransport, workKey } from "./transportSelection"
@@ -44,6 +45,7 @@ import { buildOrgScope, buildOrgScopeViaEngine, formatOrgScope } from "./orgScop
 // Keys are lowercase — /ui2/cl_json deserialize maps case-insensitively.
 export interface EngineRequest {
   operation: "ping" | "read" | "write" | "create" | "listing" | "delete" | "selftest" | "status" | "img_index_read" | "img_search" | "hana_memory" | "abap_memory" | "org_copy" | "transport_move" | "ddic_describe" | "transports" | "transport_info" | "retest_scope" | "dependencies"
+    | "site_check" | "site_copy_std" | "site_parity"
   table?: string
   key_field?: string
   source_key?: string
@@ -81,7 +83,10 @@ export interface EngineRequest {
   obj_name?: string           // transport_info: object name
   tables_json?: string        // retest_scope: JSON array of the copier's table names
   only?: string               // retest_scope: "customizing" | "application" | ""
-  budget_ms?: number          // retest_scope: stop starting counts after this many ms
+  budget_ms?: number          // retest_scope, site_parity: stop starting counts after this many ms
+  ref_site?: string           // site_*: the reference retail site
+  site?: string               // site_*: the new site
+  skip?: string               // site_parity: tables whose difference is expected, comma-separated
 }
 
 // ─── transport selection ─────────────────────────────────────────────────────
@@ -99,7 +104,7 @@ interface CustomizingTransport {
   confirm?: () => void   // call after a successful commit: remembers the choice for the piece of work
 }
 
-async function resolveCustomizingTransport(
+export async function resolveCustomizingTransport(
   args: { table: string; transport?: string; createTransport?: boolean; recordTransport?: boolean;
           showAllTransports?: boolean; workItem?: string; connectionId?: string },
   commit: boolean,
@@ -295,7 +300,7 @@ const pingEngine = (connectionId?: string): Promise<PingResponse> =>
 
 /** A background run that is still going: 'pending' (queued) or 'running' (active).
  *  Terminal states — 'ok' / 'error' / 'aborted' / 'unknown' — stop the poll. */
-const isRunStillGoing = (s?: string): boolean => s === "pending" || s === "running"
+export const isRunStillGoing = (s?: string): boolean => s === "pending" || s === "running"
 
 // ─── IMG search-index read (STREE/SHI HSRCH cluster) ─────────────────────────────
 // Calls the engine's img_index_read op for one IMG structure. The engine IMPORTs
@@ -603,6 +608,15 @@ export async function handleEngineBootstrap(args: {
       description: "MCP engine: read-only ABAP", why: "so the ABAP read actions do not work in governed mode" },
       client, pkg, args.transport, args.connectionId)
     lines.push(r.ok ? `${r.line} (read-only ABAP)` : r.line)
+  }
+
+  // 6. ZCL_MCP_SITE_ENGINE: retail site copy (site_*). Retail objects are named dynamically, so it
+  // activates on any release; without SAP's site functions its operations say so.
+  {
+    const r = await installOptionalClass({ name: SITE_ENGINE_CLASS_NAME, url: SITE_ENGINE_CLASS_URL, source: getSiteEngineSource(),
+      description: "MCP engine: retail site copy", why: "so customizing_write site_copy does not work" },
+      client, pkg, args.transport, args.connectionId)
+    lines.push(r.ok ? `${r.line} (retail site copy)` : r.line)
   }
 
   lines.push(
@@ -1529,7 +1543,7 @@ export async function handleEngineCleanup(args: {
 }) {
   if (args.confirm !== true) {
     return { content: [{ type: "text" as const, text:
-      `⚠️  This will delete the ABAP classes ${ENGINE_CLASS_NAME}, ${SCOPE_BATCH_CLASS_NAME}, ${BW_ENGINE_CLASS_NAME} and ${ABAP_ENGINE_CLASS_NAME} (when present) from the system.\n` +
+      `⚠️  This will delete the ABAP classes ${ENGINE_CLASS_NAME}, ${SCOPE_BATCH_CLASS_NAME}, ${BW_ENGINE_CLASS_NAME}, ${ABAP_ENGINE_CLASS_NAME} and ${SITE_ENGINE_CLASS_NAME} (when present) from the system.\n` +
       `   The SICF service must be removed separately in transaction SICF.\n\n` +
       `   Re-run with confirm: true to proceed.` }] }
   }
@@ -1548,7 +1562,7 @@ export async function handleEngineCleanup(args: {
   }
 
   // The optional classes (batch counting on 7.50+, BW where BW exists); absent is fine.
-  for (const [name, url] of [[SCOPE_BATCH_CLASS_NAME, SCOPE_BATCH_CLASS_URL], [BW_ENGINE_CLASS_NAME, BW_ENGINE_CLASS_URL], [ABAP_ENGINE_CLASS_NAME, ABAP_ENGINE_CLASS_URL]]) {
+  for (const [name, url] of [[SCOPE_BATCH_CLASS_NAME, SCOPE_BATCH_CLASS_URL], [BW_ENGINE_CLASS_NAME, BW_ENGINE_CLASS_URL], [ABAP_ENGINE_CLASS_NAME, ABAP_ENGINE_CLASS_URL], [SITE_ENGINE_CLASS_NAME, SITE_ENGINE_CLASS_URL]]) {
     try {
       await handleDeleteAbapObject({ url, connectionId: args.connectionId })
       lines.push(`🗑️  Deleted class ${name}`)

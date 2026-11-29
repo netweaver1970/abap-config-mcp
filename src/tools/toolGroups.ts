@@ -154,7 +154,7 @@ export const TOOL_GROUPS: GroupDef[] = [
       { action: "plan", tool: "customizing_plan_change" },
       { action: "status", tool: "customizing_status" },
     ] },
-  { name: "customizing_write", title: "Customizing (write)", intro: "Change customizing through the engine's SM30 path, recorded on Customizing requests: copy or delete entries, create entries, copy or delete a whole org unit, list articles.",
+  { name: "customizing_write", title: "Customizing (write)", intro: "Change customizing through the engine's SM30 path, recorded on Customizing requests: copy or delete entries, create entries, copy or delete a whole org unit, list articles, copy retail sites.",
     actions: [
       { action: "copy", tool: "customizing_apply", fixed: { action: "copy" }, summary: "Copy the entries of one key to another in a maintenance object (SM30 runtime, recorded on a Customizing request)." },
       { action: "delete", tool: "customizing_apply", fixed: { action: "delete" }, summary: "Delete the entry of one key in a maintenance object (SM30 runtime, recorded on a Customizing request)." },
@@ -162,6 +162,7 @@ export const TOOL_GROUPS: GroupDef[] = [
       { action: "org_copy", tool: "org_copy", fixed: { action: "copy" }, summary: "Copy an org unit (company code, plant, sales org, …) with all dependent customizing to a new key." },
       { action: "org_delete", tool: "org_copy", fixed: { action: "delete" }, summary: "Delete an org unit's entries with all dependent customizing." },
       { action: "retail_listing", tool: "retail_listing" },
+      { action: "site_copy", tool: "site_copy" },
     ] },
   { name: "bw", title: "BW Objects (read)", intro: "BW objects of any type: capabilities of the system's BW, list, read and where-used. Read-only.",
     actions: [

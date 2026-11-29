@@ -28,6 +28,7 @@ import { WRITER_REPORT_NAME, WRITER_REPORT_URL } from "../abap/zmcp_cust_write"
 import { SCOPE_BATCH_CLASS_NAME, SCOPE_BATCH_CLASS_URL } from "../abap/zcl_mcp_scope_batch"
 import { BW_ENGINE_CLASS_NAME, BW_ENGINE_CLASS_URL } from "../abap/zcl_mcp_bw_engine"
 import { ABAP_ENGINE_CLASS_NAME, ABAP_ENGINE_CLASS_URL } from "../abap/zcl_mcp_abap_engine"
+import { SITE_ENGINE_CLASS_NAME, SITE_ENGINE_CLASS_URL } from "../abap/zcl_mcp_site_engine"
 
 export interface DeployObject { kind: "class" | "report"; name: string; url: string; getSource?: () => string }
 export interface DeployUnit {
@@ -59,6 +60,8 @@ export const UNITS: DeployUnit[] = [
       { kind: "class",  name: BW_ENGINE_CLASS_NAME, url: BW_ENGINE_CLASS_URL },
       // read-only ABAP (the abap_* operations), installed by the bootstrap everywhere
       { kind: "class",  name: ABAP_ENGINE_CLASS_NAME, url: ABAP_ENGINE_CLASS_URL },
+      // retail site copy (the site_* operations), installed by the bootstrap everywhere
+      { kind: "class",  name: SITE_ENGINE_CLASS_NAME, url: SITE_ENGINE_CLASS_URL },
     ],
   },
 ]

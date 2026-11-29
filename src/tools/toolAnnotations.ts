@@ -75,6 +75,7 @@ export const TOOL_HINTS: Record<string, ToolHints> = {
   customizing_create: OVERWRITES_IDEMPOTENT,   // onlyMissing:false updates existing rows
   org_copy: OVERWRITES,                        // action delete removes an org unit's entries
   retail_listing: ADDITIVE_IDEMPOTENT,
+  site_copy: ADDITIVE_IDEMPOTENT,              // creates sites; repeated calls skip the steps already done
 
   // The in-system engine.
   customizing_selftest: ADDITIVE_IDEMPOTENT,   // may install or update the engine class
