@@ -29,6 +29,7 @@ import { SCOPE_BATCH_CLASS_NAME, SCOPE_BATCH_CLASS_URL } from "../abap/zcl_mcp_s
 import { BW_ENGINE_CLASS_NAME, BW_ENGINE_CLASS_URL } from "../abap/zcl_mcp_bw_engine"
 import { ABAP_ENGINE_CLASS_NAME, ABAP_ENGINE_CLASS_URL } from "../abap/zcl_mcp_abap_engine"
 import { SITE_ENGINE_CLASS_NAME, SITE_ENGINE_CLASS_URL } from "../abap/zcl_mcp_site_engine"
+import { RETAIL_ENGINE_CLASS_NAME, RETAIL_ENGINE_CLASS_URL } from "../abap/zcl_mcp_retail_engine"
 
 export interface DeployObject { kind: "class" | "report"; name: string; url: string; getSource?: () => string }
 export interface DeployUnit {
@@ -62,6 +63,8 @@ export const UNITS: DeployUnit[] = [
       { kind: "class",  name: ABAP_ENGINE_CLASS_NAME, url: ABAP_ENGINE_CLASS_URL },
       // retail site copy (the site_* operations), installed by the bootstrap everywhere
       { kind: "class",  name: SITE_ENGINE_CLASS_NAME, url: SITE_ENGINE_CLASS_URL },
+      // retail master data (the retail_* operations), installed by the bootstrap everywhere
+      { kind: "class",  name: RETAIL_ENGINE_CLASS_NAME, url: RETAIL_ENGINE_CLASS_URL },
     ],
   },
 ]

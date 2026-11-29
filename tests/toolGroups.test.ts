@@ -75,7 +75,7 @@ describe("grouped surface", () => {
     expect(Object.keys(tools)).not.toContain("abap_debug")
     const offered = Object.entries(tools).flatMap(([g, t]) => actionsOf(t).map(a => TOOL_GROUPS.find(x => x.name === g)!.actions.find(x => x.action === a)!.tool))
     expect([...new Set(offered)].sort()).toEqual([...GOVERNED_TOOLS].sort())
-    expect(actionsOf(tools.customizing)).toEqual(["search", "describe", "read", "diff", "plan", "status"])
+    expect(actionsOf(tools.customizing)).toEqual(["search", "describe", "read", "diff", "plan", "status", "retail_check"])
   })
 
   it("read groups are read-only, write groups are not", () => {

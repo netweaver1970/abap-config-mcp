@@ -40,7 +40,7 @@ export const TOOL_HINTS: Record<string, ToolHints> = {
   list_all_transports: READ, get_transport_for_object: READ,
   execute_data_query: READ, read_table_contents: READ,
   describe_database_table: READ, search_database_tables: READ,
-  customizing_read: READ, customizing_describe: READ, customizing_diff: READ,
+  customizing_read: READ, customizing_describe: READ, customizing_diff: READ, retail_check: READ,
   customizing_plan_change: READ,      // dry run only
   img_search: READ, customizing_engine_ping: READ, customizing_status: READ,
   hana_memory_report: READ, abap_memory_report: READ,
@@ -76,6 +76,9 @@ export const TOOL_HINTS: Record<string, ToolHints> = {
   org_copy: OVERWRITES,                        // action delete removes an org unit's entries
   retail_listing: ADDITIVE_IDEMPOTENT,
   site_copy: ADDITIVE_IDEMPOTENT,              // creates sites; repeated calls skip the steps already done
+  retail_assortment: ADDITIVE_IDEMPOTENT,      // adds what is missing only
+  retail_merchcat: ADDITIVE_IDEMPOTENT,        // an existing category is left alone
+  retail_article: ADDITIVE,                    // each call without number creates a new article
 
   // The in-system engine.
   customizing_selftest: ADDITIVE_IDEMPOTENT,   // may install or update the engine class

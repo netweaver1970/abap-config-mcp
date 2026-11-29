@@ -21,6 +21,7 @@ import { getScopeBatchSource } from "./zcl_mcp_scope_batch"
 import { getBwEngineSource } from "./zcl_mcp_bw_engine"
 import { getAbapEngineSource } from "./zcl_mcp_abap_engine"
 import { getSiteEngineSource } from "./zcl_mcp_site_engine"
+import { getRetailEngineSource } from "./zcl_mcp_retail_engine"
 import { getDiagSource } from "./zcl_mcp_diag"
 import { deflateRawSync } from "zlib"
 
@@ -130,6 +131,8 @@ export function buildAbapGitFiles(): Map<string, string> {
   f.set("src/zcl_mcp_abap_engine.clas.xml", clasXml("ZCL_MCP_ABAP_ENGINE", "MCP engine: read-only ABAP"))
   f.set("src/zcl_mcp_site_engine.clas.abap", lf(getSiteEngineSource()))
   f.set("src/zcl_mcp_site_engine.clas.xml", clasXml("ZCL_MCP_SITE_ENGINE", "MCP engine: retail site copy"))
+  f.set("src/zcl_mcp_retail_engine.clas.abap", lf(getRetailEngineSource()))
+  f.set("src/zcl_mcp_retail_engine.clas.xml", clasXml("ZCL_MCP_RETAIL_ENGINE", "MCP engine: retail master data"))
   f.set("src/zcl_mcp_diag.clas.abap", lf(getDiagSource()))
   f.set("src/zcl_mcp_diag.clas.xml", clasXml("ZCL_MCP_DIAG", "MCP read-only diagnostics"))
   f.set(`src/${SICF_FILES.ZMCP_DIAG}`, sicfXml("ZMCP_DIAG", "MCP read-only diagnostics", "ZCL_MCP_DIAG"))

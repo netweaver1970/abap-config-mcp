@@ -30,6 +30,7 @@ import { SCOPE_BATCH_CLASS_NAME, SCOPE_BATCH_CLASS_URL, SCOPE_BATCH_MIN_BASIS, g
 import { BW_ENGINE_CLASS_NAME, BW_ENGINE_CLASS_URL, getBwEngineSource } from "../abap/zcl_mcp_bw_engine"
 import { ABAP_ENGINE_CLASS_NAME, ABAP_ENGINE_CLASS_URL, getAbapEngineSource } from "../abap/zcl_mcp_abap_engine"
 import { SITE_ENGINE_CLASS_NAME, SITE_ENGINE_CLASS_URL, getSiteEngineSource } from "../abap/zcl_mcp_site_engine"
+import { RETAIL_ENGINE_CLASS_NAME, RETAIL_ENGINE_CLASS_URL, getRetailEngineSource } from "../abap/zcl_mcp_retail_engine"
 import { runSql, tableRows, col, type ResolvedMaint } from "./customizing"
 import { customizingSource, ddicDescribe } from "./customizingSource"
 import { selectTransport, rememberTransport, workKey } from "./transportSelection"
@@ -46,6 +47,7 @@ import { buildOrgScope, buildOrgScopeViaEngine, formatOrgScope } from "./orgScop
 export interface EngineRequest {
   operation: "ping" | "read" | "write" | "create" | "listing" | "delete" | "selftest" | "status" | "img_index_read" | "img_search" | "hana_memory" | "abap_memory" | "org_copy" | "transport_move" | "ddic_describe" | "transports" | "transport_info" | "retest_scope" | "dependencies"
     | "site_check" | "site_copy_std" | "site_parity"
+    | "retail_check" | "retail_assortment" | "retail_merchcat" | "retail_article"
   table?: string
   key_field?: string
   source_key?: string
@@ -87,6 +89,22 @@ export interface EngineRequest {
   ref_site?: string           // site_*: the reference retail site
   site?: string               // site_*: the new site
   skip?: string               // site_parity: tables whose difference is expected, comma-separated
+  sites?: string              // retail_check: comma-separated sites
+  assortments?: string        // retail_check: comma-separated assortments
+  articles?: string           // retail_check: comma-separated articles
+  assortment?: string         // retail_assortment
+  name?: string               // retail_assortment / retail_merchcat / retail_article
+  sotyp?: string              // retail_assortment: A store, B DC, C general
+  vkorg?: string
+  vtweg?: string
+  valid_from?: string
+  merch_cats?: string         // retail_assortment: MATKL[:grade], comma-separated
+  users?: string              // retail_assortment: sites, comma-separated
+  matkl?: string              // retail_merchcat: new category; retail_article: its category
+  ref_matkl?: string          // retail_merchcat
+  ref_article?: string        // retail_article
+  article?: string            // retail_article: new number (blank = internal)
+  ean?: string                // retail_article
 }
 
 // ─── transport selection ─────────────────────────────────────────────────────
@@ -635,6 +653,14 @@ export async function handleEngineBootstrap(args: {
       description: "MCP engine: retail site copy", why: "so customizing_write site_copy does not work" },
       client, pkg, args.transport, args.connectionId)
     lines.push(r.ok ? `${r.line} (retail site copy)` : r.line)
+  }
+
+  // 7. ZCL_MCP_RETAIL_ENGINE: retail master data (retail_*), SAP's BAPIs named dynamically.
+  {
+    const r = await installOptionalClass({ name: RETAIL_ENGINE_CLASS_NAME, url: RETAIL_ENGINE_CLASS_URL, source: getRetailEngineSource(),
+      description: "MCP engine: retail master data", why: "so the retail_check, retail_assortment, retail_merchcat and retail_article actions do not work" },
+      client, pkg, args.transport, args.connectionId)
+    lines.push(r.ok ? `${r.line} (retail master data)` : r.line)
   }
 
   lines.push(
@@ -1432,6 +1458,26 @@ export async function handleRetailListing(args: {
       if (d.changed) deployNote = `(engine ${d.action} to v${ENGINE_VERSION})\n`
     } catch (err) { log("WARN", "auto-deploy of engine class failed", err) }
   }
+  // the settings that stop a listing without a clear error (retail_check), when the engine has its retail class
+  let precheck: string[] = []
+  try {
+    const { runRetailCheck, formatFindings } = await import("./retail")
+    // per article with only its own assortments, so the result covers exactly the requested pairs
+    const byArticle = new Map<string, Set<string>>()
+    for (const i of args.items) {
+      const a = i.product.trim().toUpperCase(), s = i.assortment.trim().toUpperCase()
+      if (a && s) byArticle.set(a, (byArticle.get(a) ?? new Set()).add(s))
+    }
+    const seen = new Set<string>()
+    for (const [article, assortments] of [...byArticle].slice(0, 20)) {
+      const c = await runRetailCheck(args.connectionId, [], [...assortments], [article], args.icfPath)
+      if (c.error) break
+      for (const f of c.findings.filter(f => f.AREA !== "SYSTEM" || f.LEVEL === "E")) {
+        const k = `${f.AREA}|${f.OBJECT}|${f.CHECK}`
+        if (!seen.has(k)) { seen.add(k); precheck.push(...formatFindings([f], true)) }
+      }
+    }
+  } catch (err) { log("WARN", "retail_listing precheck skipped", err) }
   const itemsJson = JSON.stringify(args.items.map(i => ({
     PRODUCT: i.product, ASSORTMENT: i.assortment,
     DATE_FROM: i.dateFrom ?? "", DATE_TO: i.dateTo ?? "",
@@ -1457,6 +1503,7 @@ export async function handleRetailListing(args: {
     `   Planned:  ${r.ROWS_PLANNED ?? 0}`,
     ...(commit ? [`   Listed:   ${r.ROWS_WRITTEN ?? 0}`] : []),
     ...(r.MESSAGES?.length ? ["", "   Messages:", ...r.MESSAGES.map(m => `     • ${m}`)] : []),
+    ...(precheck.length ? ["", "   Checks before listing (retail_check):", ...precheck.map(l => `     ${l}`)] : []),
   ]
   if (isDry && r.DATA_JSON) {
     try {
@@ -1561,7 +1608,7 @@ export async function handleEngineCleanup(args: {
 }) {
   if (args.confirm !== true) {
     return { content: [{ type: "text" as const, text:
-      `⚠️  This will delete the ABAP classes ${ENGINE_CLASS_NAME}, ${SCOPE_BATCH_CLASS_NAME}, ${BW_ENGINE_CLASS_NAME}, ${ABAP_ENGINE_CLASS_NAME} and ${SITE_ENGINE_CLASS_NAME} (when present) from the system.\n` +
+      `⚠️  This will delete the ABAP classes ${ENGINE_CLASS_NAME}, ${SCOPE_BATCH_CLASS_NAME}, ${BW_ENGINE_CLASS_NAME}, ${ABAP_ENGINE_CLASS_NAME}, ${SITE_ENGINE_CLASS_NAME} and ${RETAIL_ENGINE_CLASS_NAME} (when present) from the system.\n` +
       `   The SICF service must be removed separately in transaction SICF.\n\n` +
       `   Re-run with confirm: true to proceed.` }] }
   }
@@ -1580,7 +1627,7 @@ export async function handleEngineCleanup(args: {
   }
 
   // The optional classes (batch counting on 7.50+, BW where BW exists); absent is fine.
-  for (const [name, url] of [[SCOPE_BATCH_CLASS_NAME, SCOPE_BATCH_CLASS_URL], [BW_ENGINE_CLASS_NAME, BW_ENGINE_CLASS_URL], [ABAP_ENGINE_CLASS_NAME, ABAP_ENGINE_CLASS_URL], [SITE_ENGINE_CLASS_NAME, SITE_ENGINE_CLASS_URL]]) {
+  for (const [name, url] of [[SCOPE_BATCH_CLASS_NAME, SCOPE_BATCH_CLASS_URL], [BW_ENGINE_CLASS_NAME, BW_ENGINE_CLASS_URL], [ABAP_ENGINE_CLASS_NAME, ABAP_ENGINE_CLASS_URL], [SITE_ENGINE_CLASS_NAME, SITE_ENGINE_CLASS_URL], [RETAIL_ENGINE_CLASS_NAME, RETAIL_ENGINE_CLASS_URL]]) {
     try {
       await handleDeleteAbapObject({ url, connectionId: args.connectionId })
       lines.push(`🗑️  Deleted class ${name}`)

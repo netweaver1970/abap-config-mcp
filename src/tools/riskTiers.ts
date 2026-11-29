@@ -40,12 +40,12 @@ export const TOOL_TIERS: Record<string, RiskTier> = {
   list_all_transports: 0, execute_data_query: 0, read_table_contents: 0,
   describe_database_table: 0, search_database_tables: 0, customizing_read: 0,
   customizing_describe: 0, customizing_diff: 0, img_search: 0,
-  customizing_engine_ping: 0, customizing_status: 0,
+  customizing_engine_ping: 0, customizing_status: 0, retail_check: 0,
   bw_capabilities: 0, bw_list: 0, bw_read: 0, bw_where_used: 0,
 
   // ── Tier 1 — config / data writes ─────────────────────────────────────────
   customizing_apply: 1, customizing_create: 1, customizing_plan_change: 1,
-  org_copy: 1, retail_listing: 1, site_copy: 1, manage_transport_requests: 1, transport_move: 1,
+  org_copy: 1, retail_listing: 1, site_copy: 1, retail_assortment: 1, retail_merchcat: 1, retail_article: 1, manage_transport_requests: 1, transport_move: 1,
   customizing_selftest: 1,   // can auto-deploy the engine class → not pure read
 
   // ── Tier 2 — repository / code writes, execution, debug ───────────────────

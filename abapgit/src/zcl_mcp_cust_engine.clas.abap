@@ -43,6 +43,7 @@ CLASS zcl_mcp_cust_engine DEFINITION
   "   ZCL_MCP_ABAP_ENGINE  optional: the abap_* operations, read-only ABAP code access
   "   ZCL_MCP_BW_ENGINE    optional: the bw_* operations, only where BW is installed
   "   ZCL_MCP_SITE_ENGINE  optional: the site_* operations, retail site copy (SAP's standard)
+  "   ZCL_MCP_RETAIL_ENGINE optional: the retail_* operations, retail master data (SAP's BAPIs)
   "   ZCL_MCP_SCOPE_BATCH  optional, SAP_BASIS 7.50 and later: batched row counts
   "   SICF /sap/bc/zmcp_cust  the service, handler ZCL_MCP_CUST_ENGINE
   "   (ZCL_MCP_DIAG with /sap/bc/zmcp_diag is a separate read-only diagnostics service.)
@@ -75,6 +76,9 @@ CLASS zcl_mcp_cust_engine DEFINITION
   "   bw_delete       W  BW modelling objects through BW's own APIs, in ZCL_MCP_BW_ENGINE
   "   site_check site_parity  R;  site_copy_std  W  copy a retail site from a reference site
   "                   with SAP's standard site copy, in ZCL_MCP_SITE_ENGINE
+  "   retail_check    R  readiness of sites, assortments and articles for listing;
+  "   retail_assortment retail_merchcat retail_article  W  assortments, merchandise categories
+  "                   and articles with SAP's BAPIs, in ZCL_MCP_RETAIL_ENGINE
   "
   " HOW WRITES WORK
   "   Every write is a dry run first: it returns what would change. Only COMMIT = 'X' writes.
@@ -98,7 +102,7 @@ CLASS zcl_mcp_cust_engine DEFINITION
 
   PUBLIC SECTION.
     INTERFACES if_http_extension.
-    CONSTANTS c_version TYPE string VALUE '0.12.1'.
+    CONSTANTS c_version TYPE string VALUE '0.13.0'.
 
   PRIVATE SECTION.
     TYPES: ty_tabkey_tt TYPE STANDARD TABLE OF trobj_name WITH DEFAULT KEY.
@@ -513,6 +517,11 @@ CLASS zcl_mcp_cust_engine DEFINITION
       IMPORTING iv_body        TYPE string
                 iv_operation   TYPE string
       RETURNING VALUE(rv_json) TYPE string.
+    "! retail_* operations → the optional class ZCL_MCP_RETAIL_ENGINE (dynamic call).
+    METHODS dispatch_retail
+      IMPORTING iv_body        TYPE string
+                iv_operation   TYPE string
+      RETURNING VALUE(rv_json) TYPE string.
 
     "! S_TRANSPRT display (activity 03) for any request type.
     METHODS may_display_transports
@@ -847,6 +856,11 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
         " Retail site operations (site_*) go to the optional class ZCL_MCP_SITE_ENGINE.
         IF ls_resp-status <> 'error' AND lv_out IS INITIAL AND to_lower( ls_req-operation ) CP 'site_*'.
           lv_out = dispatch_site( iv_body = lv_body iv_operation = ls_req-operation ).
+        ENDIF.
+
+        " Retail master data operations (retail_*) go to the optional class ZCL_MCP_RETAIL_ENGINE.
+        IF ls_resp-status <> 'error' AND lv_out IS INITIAL AND to_lower( ls_req-operation ) CP 'retail_*'.
+          lv_out = dispatch_retail( iv_body = lv_body iv_operation = ls_req-operation ).
         ENDIF.
 
         " Dispatch
@@ -2443,6 +2457,28 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
         RETURN.
       CATCH cx_sy_dyn_call_error.
         APPEND |{ iv_operation } stopped: the retail site part of the engine (class ZCL_MCP_SITE_ENGINE) is not installed on this system. | &&
+               |Install or update the engine (abapGit, transport, or customizing_engine_bootstrap).| TO ls_err-messages.
+      CATCH cx_root INTO DATA(lx).
+        APPEND |{ iv_operation } stopped: { lx->get_text( ) }| TO ls_err-messages.
+    ENDTRY.
+    ls_err-status    = 'error'.
+    ls_err-operation = iv_operation.
+    ls_err-version   = c_version.
+    /ui2/cl_json=>serialize( EXPORTING data = ls_err pretty_name = /ui2/cl_json=>pretty_mode-none
+                             RECEIVING r_json = rv_json ).
+  ENDMETHOD.
+
+
+  METHOD dispatch_retail.
+    DATA ls_err TYPE ty_response.
+    TRY.
+        CALL METHOD ('ZCL_MCP_RETAIL_ENGINE')=>('HANDLE')
+          EXPORTING iv_json     = iv_body
+                    iv_version  = c_version
+          RECEIVING rv_json     = rv_json.
+        RETURN.
+      CATCH cx_sy_dyn_call_error.
+        APPEND |{ iv_operation } stopped: the retail master data part of the engine (class ZCL_MCP_RETAIL_ENGINE) is not installed on this system. | &&
                |Install or update the engine (abapGit, transport, or customizing_engine_bootstrap).| TO ls_err-messages.
       CATCH cx_root INTO DATA(lx).
         APPEND |{ iv_operation } stopped: { lx->get_text( ) }| TO ls_err-messages.

@@ -16,6 +16,7 @@ import { registerTableDiscoveryTools } from "./tablediscovery"
 import { registerCustomizingTools } from "./customizing"
 import { registerCustomizingEngineTools } from "./customizingEngine"
 import { registerSiteCopyTool } from "./siteCopy"
+import { registerRetailTools } from "./retail"
 import { registerEngineDeployTools } from "./engineDeploy"
 import { wrapServerWithSessionRecovery, wrapServerWithSessionScope } from "./sessionRecovery"
 import { wrapServerWithSoapRfcRouting } from "./soapRfcRouting"
@@ -94,6 +95,7 @@ function registerTools(server: McpServer): void {
   registerCustomizingTools(target)
   registerCustomizingEngineTools(target)
   registerSiteCopyTool(target)
+  registerRetailTools(target)
   registerBwTools(target)
   registerEngineDeployTools(target)
 

@@ -104,6 +104,8 @@ export const GOVERNED_TOOLS: ReadonlySet<string> = new Set([
   "img_search",
   // retail site copy through the engine's ZCL_MCP_SITE_ENGINE (engine 0.12.0)
   "site_copy",
+  // retail master data through the engine's ZCL_MCP_RETAIL_ENGINE (engine 0.13.0)
+  "retail_check", "retail_assortment", "retail_merchcat", "retail_article",
   // phase 2.5: BW objects through the engine's BW class (the same in both modes)
   "bw_capabilities", "bw_list", "bw_read", "bw_where_used", "bw_create", "bw_change", "bw_activate", "bw_delete",
   // read-only ABAP through the engine's ZCL_MCP_ABAP_ENGINE (engine 0.11.0); handlers in tools/abapEngineRead.ts

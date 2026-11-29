@@ -145,7 +145,7 @@ export const TOOL_GROUPS: GroupDef[] = [
       { action: "change_owner", tool: "manage_transport_requests", fixed: { action: "change_owner" }, params: ["transportNumber", "newOwner"], required: ["transportNumber", "newOwner"], summary: "Give a request to another user." },
       { action: "move", tool: "transport_move" },
     ] },
-  { name: "customizing", title: "Customizing (read)", intro: "Customizing (IMG/SPRO): find activities, describe and read maintenance objects and tables, compare keys, plan a change, show the system's recording status. Read-only.",
+  { name: "customizing", title: "Customizing (read)", intro: "Customizing (IMG/SPRO): find activities, describe and read maintenance objects and tables, compare keys, plan a change, show the system's recording status, check retail readiness. Read-only.",
     actions: [
       { action: "search", tool: "img_search" },
       { action: "describe", tool: "customizing_describe" },
@@ -153,8 +153,9 @@ export const TOOL_GROUPS: GroupDef[] = [
       { action: "diff", tool: "customizing_diff" },
       { action: "plan", tool: "customizing_plan_change" },
       { action: "status", tool: "customizing_status" },
+      { action: "retail_check", tool: "retail_check" },
     ] },
-  { name: "customizing_write", title: "Customizing (write)", intro: "Change customizing through the engine's SM30 path, recorded on Customizing requests: copy or delete entries, create entries, copy or delete a whole org unit, list articles, copy retail sites.",
+  { name: "customizing_write", title: "Customizing (write)", intro: "Change customizing through the engine's SM30 path, recorded on Customizing requests: copy or delete entries, create entries, copy or delete a whole org unit, list articles, copy retail sites, maintain assortments, merchandise categories and retail articles.",
     actions: [
       { action: "copy", tool: "customizing_apply", fixed: { action: "copy" }, summary: "Copy the entries of one key to another in a maintenance object (SM30 runtime, recorded on a Customizing request)." },
       { action: "delete", tool: "customizing_apply", fixed: { action: "delete" }, summary: "Delete the entry of one key in a maintenance object (SM30 runtime, recorded on a Customizing request)." },
@@ -163,6 +164,9 @@ export const TOOL_GROUPS: GroupDef[] = [
       { action: "org_delete", tool: "org_copy", fixed: { action: "delete" }, summary: "Delete an org unit's entries with all dependent customizing." },
       { action: "retail_listing", tool: "retail_listing" },
       { action: "site_copy", tool: "site_copy" },
+      { action: "retail_assortment", tool: "retail_assortment" },
+      { action: "retail_merchcat", tool: "retail_merchcat" },
+      { action: "retail_article", tool: "retail_article" },
     ] },
   { name: "bw", title: "BW Objects (read)", intro: "BW objects of any type: capabilities of the system's BW, list, read and where-used. Read-only.",
     actions: [
