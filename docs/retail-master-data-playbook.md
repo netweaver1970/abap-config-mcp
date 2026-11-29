@@ -11,12 +11,13 @@ S/4HANA 2025+ **Customizing client** (CCCATEGORY='C') headlessly via abap-config
 | Layer | Right tool | Headless via this MCP? |
 |---|---|---|
 | Org structure & customizing (company, company codes, purch/sales orgs, channels, divisions, merchandise categories, site profiles, tax procedure) | abap MCP engine + standard FMs/ECOP | ✅ Yes — this is the sweet spot |
-| Transactional master data (sites, articles, assortments, listing) | **Migration Cockpit** ("Migrate Your Data") | ❌ No — use the guided upload tool |
+| Transactional master data (sites, articles, assortments, listing) | `site_copy`, `retail_article`, `retail_assortment`, `retail_merchcat`, `retail_listing`, or `retail_build` for all of it (spec 003) | ✅ Yes, once one retail site and one retail article exist to copy from; the **Migration Cockpit** remains the route for a first load |
 
-Greenfield creation of **sites and articles** is systematically blocked through every
-programmatic channel on a validation-heavy best-practice client. Don't fight it — the
-guided tools (Migration Cockpit; for one-off config, OMS9) sail through. Sample upload
-files: [`docs/retail-samples/`](retail-samples/).
+The **first** site (WB01) and the **first** article load are the hard part on a
+validation-heavy best-practice client; the Migration Cockpit handles a first article load.
+From then on everything copies from a reference, headless, with SAP's standard functions
+(spec 003). Run `retail_check` first: it names the settings that stop a listing without an
+error. Sample upload files: [`docs/retail-samples/`](retail-samples/).
 
 ---
 
@@ -158,7 +159,13 @@ in the GUI (or the routes below). What follows is the original finding, for the 
   customer. The `T001W` site/plant record itself is created via a **headless-generated WB01
   batch-input session processed in SM35 foreground** — verified for all 12 sites (§6.2).
 
-### 2b. Articles — field-selection mandatory fields with no BAPI slot (a cascade)
+### 2b. Articles — field-selection mandatory fields (a cascade)
+
+> **Correction (29 Nov 2026, spec 003):** the BAPI *does* have both fields: `CLIENTDATA-TAX_CLASS`
+> (MARA-TAKLV) and `ADDNLCLIENTDATA-LOADINGGRP` (MAW1-WLADG). Articles are now created headlessly
+> with `customizing_write(action: "retail_article")`, which copies a reference article through this
+> BAPI and so fills what the field selection requires. The notes below describe the first attempt.
+
 - `BAPI_MATERIAL_MAINTAINDATA_RT` (the retail article BAPI behind MM41) creates fine
   through header/number/UoM/EAN, but the article type's **field selection** makes
   client-level fields mandatory that the BAPI has **no structure field for**: first

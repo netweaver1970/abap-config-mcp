@@ -1605,7 +1605,7 @@ Parameters:
 ```
 
 #### `retail_listing`
-List articles into retail assortments through SAP's standard listing engine (`EXECUTE_LISTING_ART_ASSORT_RFC`). Listing extends each article to the assortment's sites (plant and valuation segments) and writes the `WLK1` listing conditions; a general assortment propagates to all its assigned sites. Dry run by default. Before listing it checks two retail settings that make SAP's listing write nothing or stop without failing: with "Create listing conditions" (TWPA-LIKON, transaction WSS1) set, SAP writes no `WLK1`, so a commit stops and says so; an assortment without merchandise categories (WRS6) gets a warning, because a listing procedure that checks them stops with WM 589. After a commit it reports the number of `WLK1` rows actually written.
+List articles into retail assortments through SAP's standard listing engine (`EXECUTE_LISTING_ART_ASSORT_RFC`). Listing extends each article to the assortment's sites (plant and valuation segments) and writes the `WLK1` listing conditions; a general assortment propagates to all its assigned sites. Dry run by default. Before listing it checks two retail settings that make SAP's listing write nothing or stop without failing: with "Create listing conditions" (TWPA-LIKON, transaction WSS1) set, SAP writes no `WLK1`, so a commit stops and says so; an assortment without merchandise categories (WRS6) gets a warning, because a listing procedure that checks them stops with WM 589. With engine 0.13.0 it also shows the `retail_check` problems of each requested article and assortment pair (sales view, listing procedure, merchandise category in the assortment). After a commit it reports the number of `WLK1` rows actually written.
 
 ```
 Parameters:
@@ -1620,10 +1620,11 @@ Create retail sites from a reference retail site without the GUI (WB01 cannot ru
 
 1. the plant with its customizing, through `org_copy` WERKS (SAP's entity copier, EC02);
 2. the site's name and street on T001W, and its plant profile row (`RFM_SITE_C_WRF1`, as in "Maintain Retail Site Parameters"), written directly with their keys recorded as R3TR TABU on the plant copy's request;
-3. SAP's standard copy from the reference site, `RFM_SITE_COPY_FROM_REFSITE_RFC` (the "Manage Retail Sites" copy): business partner and customer from the reference partner (grouping and roles from the plant profile's customizing, TWRF2), site master data, site assortment. T001W then uses the customer's address, as with WB01, and the plant address the entity copier made is deleted;
-4. a parity check: row counts of the reference and the new site in every table keyed on KUNNR, WERKS, ASORT or BWKEY, with the expected differences explained (WM warehouse T320, listings, the new site's sales area and plant profile row).
+3. SAP's standard copy from the reference site, `RFM_SITE_COPY_FROM_REFSITE_RFC` (the "Manage Retail Sites" copy): business partner and customer (and for a distribution centre the supplier) from the reference partner (grouping and roles from the plant profile's customizing, TWRF2), site master data, site assortment. T001W then uses the customer's address, as with WB01, and the plant address the entity copier made is deleted;
+4. the merchandise categories of the reference site's own assortment (WRS6), which SAP's copy leaves out, through `retail_assortment` with `refAssortment`;
+5. a parity check: row counts of the reference and the new site in every table keyed on KUNNR, WERKS, ASORT or BWKEY, with the expected differences explained (WM warehouse T320, listings and assortment modules, the new site's sales area and plant profile row, WB01's material ledger record).
 
-Needs one retail site to copy from, and the engine's optional class `ZCL_MCP_SITE_ENGINE` (engine 0.12.0). Listings are not copied: use `retail_listing`. Dry run by default. Tested on S/4HANA 2025: a site in about 25 seconds, parity equal to the reference except the expected tables.
+Needs one retail site to copy from (store or distribution centre), and the engine's optional class `ZCL_MCP_SITE_ENGINE` (engine 0.12.0; step 4 needs `ZCL_MCP_RETAIL_ENGINE`, 0.13.0). Listings are not copied: use `retail_listing`. Dry run by default. Tested on S/4HANA 2025: a store or a DC in about 25 seconds, parity equal to the reference except the expected tables.
 
 ```
 Parameters:
@@ -1635,6 +1636,28 @@ Parameters:
   skipTables       expected differences (default ["T320"])
   connectionId     System id
 → Returns: per site the steps done or planned, SAP's messages and the parity check
+```
+
+#### Retail master data: `retail_check`, `retail_assortment`, `retail_merchcat`, `retail_article`, `retail_build`
+Retail master data the standard way, headless, through the engine's optional class `ZCL_MCP_RETAIL_ENGINE` (engine 0.13.0). Spec and test record: [docs/specs/003-retail-automation.md](docs/specs/003-retail-automation.md).
+
+- **`customizing(action: "retail_check")`**, read-only: what stops a retail flow, often without an error. System: the RFC server group DEFAULT (RZ12; without it SAP's listing writes nothing), listing conditions switched off (TWPA-LIKON), the article master's reference store and DC (TWPA-VLGFI/VLGVZ). Sites: customer, site master data, plant profile row, partner grouping, customer link and address, assortments, sales area. Assortments: users, merchandise categories, distribution chain. Articles: article category (a material without one cannot be listed or sold, and that cannot be fixed later), retail data, sales views. Each article in each given assortment: the sales view of its distribution chain (WM 028), the listing procedure (WM 006) and whether its profile or classification step finds the article's merchandise category in the assortment (WM 589), a price check (WM 127), and site data after listing. Each finding names its fix.
+- **`customizing_write(action: "retail_assortment")`**: create an assortment or add merchandise categories (WRS6, with grade) and users (WRSZ) with SAP's `BAPI_ASSORTMENT_MAINTAINDATA`; `refAssortment` adds another assortment's categories. Only what is missing is sent.
+- **`customizing_write(action: "retail_merchcat")`**: merchandise categories copied from a reference category, as SAP's ALE inbound creates them: the class of type 026 (`CLMA_CLASS_CREATE`), then T023/T023T with change documents (`MERCHANDISE_GROUP_MODIFY_ALE`).
+- **`customizing_write(action: "retail_article")`**: retail articles copied from a reference article with `BAPI_MATERIAL_MAINTAINDATA_RT` (MM41's function): type and article category, basic and retail data, units, sales views and tax classification, each with its own name, merchandise category and EAN (GS1 check digit verified). Internal numbers unless given.
+- **`customizing_write(action: "retail_build")`**: one plan of merchandise categories, sites, assortments, articles and listings, run in that order with the actions above and `site_copy`, ending with `retail_check`. Every step skips what exists, so a call that runs out of time is repeated with the same plan; articles need an EAN or a number for that.
+
+All are dry runs unless `commit: true`. The assortment and article dry runs call SAP's BAPI and roll back, so they show SAP's own validation; the merchandise category function commits itself, so its dry run only plans. Master data is not recorded on transports (only `site_copy`'s plant copy is). Tested on S/4HANA 2025: one `retail_build` call created a merchandise category, a store, a general assortment, an article and its listing; the repeat skipped every step.
+
+```
+retail_build parameters:
+  merchCats    [{ code, name, reference }]
+  sites        [{ site, name, reference, street?, postalCode?, city? }]
+  assortments  [{ assortment, name?, type? (store|dc|general), salesOrg?, distrChannel?, merchCats?, users?, refAssortment? }]
+  articles     [{ key?, reference, name, ean? | number?, merchCat? }]
+  listings     [{ article (key, name, EAN or number), assortment, dateFrom?, dateTo? }]
+  commit, createTransport (when sites are copied), transport, workItem, connectionId
+→ Returns: each step done, skipped or planned, SAP's messages, and the final retail_check
 ```
 
 #### `customizing_status`

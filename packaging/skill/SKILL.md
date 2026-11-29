@@ -112,6 +112,14 @@ first, show the plan, then `commit: true, createTransport: true` after a yes. If
 ran out of time, run the same call again; finished steps are skipped. It ends with a parity
 check against the reference; report any difference marked ⚠. Then list articles with
 `customizing_write(action: "retail_listing")`.
+
+**Retail master data (assortments, merchandise categories, articles, a whole structure)**
+Start with `customizing(action: "retail_check")` on the sites, assortments and articles involved:
+it names what will stop a listing (no RFC group DEFAULT, listing conditions off, missing sales view,
+merchandise category not in the assortment, ...) with the fix. Then `retail_merchcat`,
+`retail_assortment` and `retail_article` (each from a reference), or `retail_build` with one plan for
+all of it plus `site_copy` and listings. Dry run first, show it, commit after a yes; on "out of time"
+repeat the same call. Give every article in a build an EAN or a number.
 Writes go through the standard SM30/SM34 view runtime, so FK checks, change documents
 and transport recording happen as in a manual change.
 
