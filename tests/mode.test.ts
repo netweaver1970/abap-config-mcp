@@ -44,7 +44,7 @@ const GOVERNED = [
   "customizing_describe", "customizing_read", "customizing_diff", "customizing_plan_change",
   "list_all_transports", "get_transport_for_object", "customizing_apply", "customizing_create",
   "org_copy", "transport_move", "img_search", "site_copy",
-  "retail_check", "retail_assortment", "retail_merchcat", "retail_article",
+  "retail_check", "retail_assortment", "retail_merchcat", "retail_article", "retail_build",
   "bw_capabilities", "bw_list", "bw_read", "bw_where_used", "bw_create", "bw_change", "bw_activate", "bw_delete",
   "search_abap_objects", "get_abap_object_info", "get_abap_object_lines", "get_abap_batch_lines", "search_abap_object_lines",
   "where_used", "version_history", "browse_package", "get_text_elements", "check_inactive_objects",

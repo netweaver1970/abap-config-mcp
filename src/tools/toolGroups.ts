@@ -167,6 +167,7 @@ export const TOOL_GROUPS: GroupDef[] = [
       { action: "retail_assortment", tool: "retail_assortment" },
       { action: "retail_merchcat", tool: "retail_merchcat" },
       { action: "retail_article", tool: "retail_article" },
+      { action: "retail_build", tool: "retail_build" },
     ] },
   { name: "bw", title: "BW Objects (read)", intro: "BW objects of any type: capabilities of the system's BW, list, read and where-used. Read-only.",
     actions: [

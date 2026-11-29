@@ -321,6 +321,14 @@ CLASS zcl_mcp_retail_engine IMPLEMENTATION.
         add( EXPORTING iv_level = 'OK' iv_area = 'SYSTEM' iv_object = 'TWPA-LIKON' iv_check = 'LISTING_CONDITIONS_OFF'
                        iv_text = `Listing conditions are created (TWPA-LIKON blank).` CHANGING ct_find = ct_find ).
       ENDIF.
+      IF value_of( it_fv = lt_twpa iv_field = `VLGFI` ) IS INITIAL OR value_of( it_fv = lt_twpa iv_field = `VLGVZ` ) IS INITIAL.
+        add( EXPORTING iv_level = 'W' iv_area = 'SYSTEM' iv_object = 'TWPA-VLGFI/VLGVZ' iv_check = 'REFERENCE_SITES'
+                       iv_text = |No reference store and/or DC for the article master (TWPA-VLGFI '{ value_of( it_fv = lt_twpa iv_field = `VLGFI` ) }', | &&
+                                 |VLGVZ '{ value_of( it_fv = lt_twpa iv_field = `VLGVZ` ) }'). The listing extends an article to the sites with the | &&
+                                 |site data it has at these reference sites; without them it lists (WLK1) but creates no site data (MARC).|
+                       iv_fix  = `SPRO Logistics General > Retail > General Control Parameters: set the reference store and DC, and maintain the articles' data there (MM42).`
+             CHANGING ct_find = ct_find ).
+      ENDIF.
       IF value_of( it_fv = lt_twpa iv_field = `WKZWA` ) IS NOT INITIAL.
         add( EXPORTING iv_level = 'I' iv_area = 'SYSTEM' iv_object = 'TWPA-WKZWA' iv_check = 'MC_REFERENCE_ARTICLE'
                        iv_text = `Each merchandise category needs a merchandise category article (TWPA-WKZWA set).`

@@ -111,9 +111,31 @@ takes over from the reference; nothing more was needed there.
 
 ## 6. `customizing_write(action: "retail_build")`
 
-See "As built" below once tested.
+One plan, in dependency order: merchandise categories → sites (site_copy) → assortments → articles →
+listings → retail_check over everything in it. Every step skips what exists (a category with its
+class, a complete retail site via site_check, assortment entries, an article by its EAN or number, a
+pair that is listed already), so a call that runs out of its 50 s is repeated with the same plan.
+That is why the plan refuses an article without EAN or number. Listings name an article by its key,
+name, EAN or number. A dry run validates each step with SAP where its prerequisites exist, and says
+"validated at commit" where they are only planned.
+
+Tested on S4: a plan with category ZMCT3 (from 520901), store ZSC4 (from 2BQE), general assortment
+ZT_GEN2 (ZA04/10, ZMCT3, users ZSC4 and ZSC2), article "Build test cola" (from 262, EAN 2000000001029,
+ZMCT3) and its listing into ZT_GEN2: dry run planned and deferred correctly; the commit built all of
+it in one call (article 263, plant request A4HK900285, ZSC4 parity with 2BQE without unexpected
+difference, one WLK1 row); the repeat skipped every step and ended "Done." in 8 s.
+
+## Open: site data (MARC) from a listing
+
+No listing on S4 creates site data (MARC) for the assortment's sites, also not those made before.
+TWPA-VLGFI and VLGVZ (the reference store and DC of the article master) are blank there; SAP's
+listing extends an article to the sites with the data it has at those reference sites, so this is
+the likely reason. retail_check reports both (system finding REFERENCE_SITES, and per listed pair
+SITE_SEGMENTS). Not changed on S4: it is a client-wide setting, and the articles would also need
+site data at the reference sites (retail_article could add PLANTDATA for them).
 
 ## Left on S4
 
-ZMCT1, ZMCT2, article 262, assortment ZT_GEN1, WRS6 entries on ZSC2; DC ZDC1 (request A4HK900283).
+ZMCT1, ZMCT2, ZMCT3, articles 262 and 263, assortments ZT_GEN1 and ZT_GEN2, WRS6 entries on ZSC2; DC ZDC1
+(request A4HK900283), store ZSC4 (request A4HK900285).
 Master data, no transport, except the plant copy.

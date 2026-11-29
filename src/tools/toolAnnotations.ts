@@ -79,6 +79,7 @@ export const TOOL_HINTS: Record<string, ToolHints> = {
   retail_assortment: ADDITIVE_IDEMPOTENT,      // adds what is missing only
   retail_merchcat: ADDITIVE_IDEMPOTENT,        // an existing category is left alone
   retail_article: ADDITIVE,                    // each call without number creates a new article
+  retail_build: ADDITIVE_IDEMPOTENT,           // a repeat with the same plan skips what exists
 
   // The in-system engine.
   customizing_selftest: ADDITIVE_IDEMPOTENT,   // may install or update the engine class
