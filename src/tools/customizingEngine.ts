@@ -376,6 +376,16 @@ export async function imgIndexRead(
 // is invoked.  Only handles the ABAP side — the one-time SICF service registration
 // is manual and surfaced to the user when ping fails.
 
+/** Compare dotted versions numerically: 0.12.0 > 0.11.1 > 0.9.40. Non-numeric parts count as 0. */
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split("."), pb = b.split(".")
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (parseInt(pa[i] ?? "0", 10) || 0) - (parseInt(pb[i] ?? "0", 10) || 0)
+    if (d !== 0) return Math.sign(d)
+  }
+  return 0
+}
+
 export async function ensureEngineClass(connectionId?: string): Promise<{ changed: boolean; action: string }> {
   // Governed mode makes no ADT calls, so it cannot check or deploy the class: the engine is installed
   // by abapGit or by transport, and callEngine reports it when it is missing or the wrong version.
@@ -386,6 +396,14 @@ export async function ensureEngineClass(connectionId?: string): Promise<{ change
     current = await client.getObjectSource(`${ENGINE_CLASS_URL}/source/main`)
   } catch {
     current = undefined
+  }
+  // Never downgrade: a server running an older build (another session, a stale process) must not
+  // replace a newer engine that a newer server installed. The explicit install still can.
+  const deployed = current?.match(/c_version\b[\s\S]*?VALUE\s+'([^']+)'/i)?.[1]
+  if (deployed && compareVersions(deployed, ENGINE_VERSION) > 0) {
+    log("WARN", `engine ${deployed} on ${connectionId ?? "default"} is newer than this server's ${ENGINE_VERSION}; not downgraded`)
+    return { changed: false, action: `kept: v${deployed} in SAP is newer than this server's v${ENGINE_VERSION}, so it was not replaced. ` +
+      `Update this server; admin(action: "engine_install") would downgrade it on purpose` }
   }
   // Whitespace-tolerant match — ADT's pretty-printer may reformat the line,
   // so don't rely on exact spacing of "TYPE string VALUE".

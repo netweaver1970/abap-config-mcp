@@ -50,7 +50,7 @@ vi.mock("../src/tools/quality", () => ({
   handleCreateTestInclude: vi.fn(async () => { sap.created.push("TESTCLASSES"); return { content: [{ type: "text", text: "ok" }] } }),
 }))
 
-import { handleEngineBootstrap, ensureEngineClass } from "../src/tools/customizingEngine"
+import { handleEngineBootstrap, ensureEngineClass, compareVersions } from "../src/tools/customizingEngine"
 import { ENGINE_VERSION, ENGINE_CLASS_URL } from "../src/abap/zcl_mcp_cust_engine"
 import { WRITER_REPORT_URL } from "../src/abap/zmcp_cust_write"
 import { SCOPE_BATCH_CLASS_URL, basisSupportsScopeBatch, getScopeBatchSource } from "../src/abap/zcl_mcp_scope_batch"
@@ -138,5 +138,31 @@ describe("auto-deploy notices a missing batch class on 7.50+", () => {
     const r = await ensureEngineClass("OLD2")
     expect(r).toEqual({ changed: false, action: "already current" })
     expect(sap.written).toEqual([])
+  })
+})
+
+describe("auto-deploy never downgrades", () => {
+  it("compares versions numerically", () => {
+    expect(compareVersions("0.12.0", "0.11.1")).toBe(1)
+    expect(compareVersions("0.9.40", "0.10.0")).toBe(-1)
+    expect(compareVersions("0.12", "0.12.0")).toBe(0)
+  })
+
+  it("keeps a newer engine in SAP and writes nothing", async () => {
+    const [maj, min] = ENGINE_VERSION.split(".")
+    ENGINE_VERSION_FOR_FAKE.v = `${maj}.${Number(min) + 1}.0`
+    sap.existing.add(ENGINE_CLASS_URL)
+    const r = await ensureEngineClass("S4N")
+    expect(r.changed).toBe(false)
+    expect(r.action).toMatch(/^kept: v\S+ in SAP is newer than this server's v/)
+    expect(sap.written).toEqual([])
+  })
+
+  it("still updates an older engine", async () => {
+    ENGINE_VERSION_FOR_FAKE.v = "0.1.0"
+    sap.existing.add(ENGINE_CLASS_URL)
+    const r = await ensureEngineClass("S4O")
+    expect(r.changed).toBe(true)
+    expect(sap.written.some(u => u.startsWith(ENGINE_CLASS_URL))).toBe(true)
   })
 })
