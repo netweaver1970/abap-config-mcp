@@ -1605,7 +1605,7 @@ Parameters:
 ```
 
 #### `retail_listing`
-List articles into retail assortments through SAP's standard listing engine (`EXECUTE_LISTING_ART_ASSORT_RFC`). Listing extends each article to the assortment's sites (plant and valuation segments) and writes the `WLK1` listing conditions; a general assortment propagates to all its assigned sites. Dry run by default.
+List articles into retail assortments through SAP's standard listing engine (`EXECUTE_LISTING_ART_ASSORT_RFC`). Listing extends each article to the assortment's sites (plant and valuation segments) and writes the `WLK1` listing conditions; a general assortment propagates to all its assigned sites. Dry run by default. Before listing it checks two retail settings that make SAP's listing write nothing or stop without failing: with "Create listing conditions" (TWPA-LIKON, transaction WSS1) set, SAP writes no `WLK1`, so a commit stops and says so; an assortment without merchandise categories (WRS6) gets a warning, because a listing procedure that checks them stops with WM 589. After a commit it reports the number of `WLK1` rows actually written.
 
 ```
 Parameters:

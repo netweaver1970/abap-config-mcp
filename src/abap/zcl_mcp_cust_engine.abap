@@ -503,6 +503,12 @@ CLASS zcl_mcp_cust_engine DEFINITION
                 iv_operation   TYPE string
       RETURNING VALUE(rv_json) TYPE string.
     "! site_* operations → the optional class ZCL_MCP_SITE_ENGINE (dynamic call, like the BW class).
+    "! Retail settings that make the listing write nothing (TWPA-LIKON) or stop (assortment without
+    "! merchandise categories, WRS6). Appends a message per finding; true when the listing cannot write.
+    METHODS listing_prechecks
+      IMPORTING it_assortments    TYPE stringtab
+      CHANGING  ct_messages       TYPE stringtab
+      RETURNING VALUE(rv_blocked) TYPE abap_bool.
     METHODS dispatch_site
       IMPORTING iv_body        TYPE string
                 iv_operation   TYPE string
@@ -2394,6 +2400,39 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
   ENDMETHOD.
 
 
+  METHOD listing_prechecks.
+    " Retail tables are read dynamically, so the class still activates where they do not exist.
+    DATA lv_likon TYPE c LENGTH 1.
+    TRY.
+        SELECT SINGLE ('LIKON') FROM ('TWPA') INTO @lv_likon.
+      CATCH cx_root.
+        CLEAR lv_likon.
+    ENDTRY.
+    IF lv_likon = abap_true.
+      rv_blocked = abap_true.
+      APPEND |Listing blocked: the retail setting TWPA-LIKON ("Create listing conditions", transaction WSS1) is set in | &&
+             |client { sy-mandt }. With it set, SAP's listing writes no listing conditions (WLK1) and still reports success. | &&
+             |Clear it in WSS1 (recorded on a Customizing request), then list again.| TO ct_messages.
+    ENDIF.
+
+    DATA(lt_asort) = it_assortments.
+    SORT lt_asort.
+    DELETE ADJACENT DUPLICATES FROM lt_asort.
+    LOOP AT lt_asort INTO DATA(lv_asort).
+      DATA(lv_cnt) = 0.
+      TRY.
+          SELECT COUNT(*) FROM ('WRS6') WHERE asort = @lv_asort INTO @lv_cnt.
+        CATCH cx_root.
+          CONTINUE.
+      ENDTRY.
+      IF lv_cnt = 0.
+        APPEND |Warning: assortment { lv_asort } has no merchandise categories (WRS6). A listing procedure that checks them | &&
+               |stops with WM 589 "Product group not defined in assortment"; maintain them for the assortment first.| TO ct_messages.
+      ENDIF.
+    ENDLOOP.
+  ENDMETHOD.
+
+
   METHOD dispatch_site.
     DATA ls_err TYPE ty_response.
     TRY.
@@ -3468,6 +3507,15 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
     ENDLOOP.
 
     rs_resp-rows_planned = lines( <items> ).
+
+    " Settings that make SAP's listing write nothing, or stop, without failing (found on S4, 2026-11-29)
+    DATA(lv_blocked) = listing_prechecks( EXPORTING it_assortments = VALUE stringtab( FOR ls_a IN lt_in ( CONV string( ls_a-assortment ) ) )
+                                          CHANGING  ct_messages    = rs_resp-messages ).
+    IF lv_blocked = abap_true AND is_req-commit = abap_true.
+      rs_resp-status = 'error'.
+      APPEND 'Nothing was listed.' TO rs_resp-messages.
+      RETURN.
+    ENDIF.
 
     IF is_req-commit = abap_false.
       rs_resp-status = 'ok'.
