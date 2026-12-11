@@ -30,6 +30,7 @@ import { SCOPE_BATCH_CLASS_NAME, SCOPE_BATCH_CLASS_URL, SCOPE_BATCH_MIN_BASIS, g
 import { BW_ENGINE_CLASS_NAME, BW_ENGINE_CLASS_URL, getBwEngineSource } from "../abap/zcl_mcp_bw_engine"
 import { ABAP_ENGINE_CLASS_NAME, ABAP_ENGINE_CLASS_URL, getAbapEngineSource } from "../abap/zcl_mcp_abap_engine"
 import { SITE_ENGINE_CLASS_NAME, SITE_ENGINE_CLASS_URL, getSiteEngineSource } from "../abap/zcl_mcp_site_engine"
+import { runRetailCheck, formatFindings } from "./retail"   // used at call time only, so the import cycle is harmless
 import { RETAIL_ENGINE_CLASS_NAME, RETAIL_ENGINE_CLASS_URL, getRetailEngineSource } from "../abap/zcl_mcp_retail_engine"
 import { runSql, tableRows, col, type ResolvedMaint } from "./customizing"
 import { customizingSource, ddicDescribe } from "./customizingSource"
@@ -1462,7 +1463,6 @@ export async function handleRetailListing(args: {
   // the settings that stop a listing without a clear error (retail_check), when the engine has its retail class
   let precheck: string[] = []
   try {
-    const { runRetailCheck, formatFindings } = await import("./retail")
     // per article with only its own assortments, so the result covers exactly the requested pairs
     const byArticle = new Map<string, Set<string>>()
     for (const i of args.items) {

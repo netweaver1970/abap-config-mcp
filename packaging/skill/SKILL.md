@@ -116,9 +116,10 @@ check against the reference; report any difference marked ⚠. Then list article
 **Retail master data (assortments, merchandise categories, articles, a whole structure)**
 Start with `customizing(action: "retail_check")` on the sites, assortments and articles involved:
 it names what will stop a listing (no RFC group DEFAULT, listing conditions off, missing sales view,
-merchandise category not in the assortment, ...) with the fix. Then `retail_merchcat`,
-`retail_assortment` and `retail_article` (each from a reference), or `retail_build` with one plan for
-all of it plus `site_copy` and listings. Dry run first, show it, commit after a yes; on "out of time"
+merchandise category not in the assortment, ...) with the fix. Then
+`customizing_write(action: "retail_merchcat" | "retail_assortment" | "retail_article")` (each from a
+reference), or `customizing_write(action: "retail_build")` with one plan for all of it plus the site
+copy and listings. Dry run first, show it, commit after a yes; on "out of time"
 repeat the same call. Give every article in a build an EAN or a number.
 Writes go through the standard SM30/SM34 view runtime, so FK checks, change documents
 and transport recording happen as in a manual change.
