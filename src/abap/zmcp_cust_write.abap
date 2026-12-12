@@ -47,6 +47,20 @@ TYPES: BEGIN OF ty_result,
          messages     TYPE stringtab,
        END OF ty_result.
 
+" Progress marker in INDX(ZQ), written just before each call into the view
+" runtime. A maintenance-view event can show a popup and LEAVE PROGRAM (V_TCURF
+" event 19 does, CAR 2026-12-12): the job then ends normally, before the result
+" export below, and the caller would see a finished job without a result. The
+" marker tells it where the program was left. Same layout as the engine's
+" ty_progress (EXPORT/IMPORT is positional).
+TYPES: BEGIN OF ty_progress,
+         view       TYPE string,
+         row        TYPE i,
+         action     TYPE string,
+         rows_done  TYPE i,
+         rows_total TYPE i,
+       END OF ty_progress.
+
 START-OF-SELECTION.
   DATA: ls_params TYPE ty_params,
         ls_result TYPE ty_result,
@@ -73,6 +87,7 @@ START-OF-SELECTION.
     PERFORM write_direct   USING ls_params CHANGING ls_result.
   ENDIF.
 
+  DELETE FROM DATABASE indx(ZQ) ID lv_runid.
   EXPORT data = ls_result TO DATABASE indx(ZR) ID lv_runid.
   " Clean up params now that the job is done
   DELETE FROM DATABASE indx(ZP) ID lv_runid.
@@ -538,6 +553,7 @@ FORM write_via_view
       RETURN.
   ENDTRY.
 
+  DATA(lv_total) = lines( <plan> ).
   LOOP AT <plan> ASSIGNING <row>.
     lv_row = lv_row + 1.
     CLEAR <entry>.
@@ -567,6 +583,7 @@ FORM write_via_view
       " instead of '600ZMCP' for /POSDW/STOGR, CAR 2026-10-22).
       DATA(lv_kept) = lines( lt_written ).
       PERFORM keep_entry USING <entry> CHANGING lt_written.
+      PERFORM mark_progress USING lv_view lv_row lv_action cs_result-rows_written lv_total.
       CALL FUNCTION 'VIEW_MAINTENANCE_SINGLE_ENTRY'
         EXPORTING
           action                     = lv_action
@@ -609,6 +626,7 @@ FORM write_via_view
     " New target keys → INSERT; if the row already exists, fall back to UPDATE.
     lv_action = 'INS'.
     CLEAR lv_corr.
+    PERFORM mark_progress USING lv_view lv_row lv_action cs_result-rows_written lv_total.
     CALL FUNCTION 'VIEW_MAINTENANCE_SINGLE_ENTRY'
       EXPORTING
         action                     = lv_action
@@ -635,6 +653,7 @@ FORM write_via_view
     IF sy-subrc = 1.
       " Already there → update it instead
       lv_action = 'UPD'.
+      PERFORM mark_progress USING lv_view lv_row lv_action cs_result-rows_written lv_total.
       CALL FUNCTION 'VIEW_MAINTENANCE_SINGLE_ENTRY'
         EXPORTING
           action                     = lv_action
@@ -742,6 +761,28 @@ FORM write_via_view
     lv_msg = |{ lv_verb } { cs_result-rows_written } row(s) via { lv_view }, but no R3TR TABU { lv_btab } keys were recorded on { lv_trkorr } or its tasks — check the request is a modifiable Customizing request|.
   ENDIF.
   APPEND lv_msg TO cs_result-messages.
+ENDFORM.
+
+*&---------------------------------------------------------------------*
+*&  Leave a progress marker in INDX(ZQ) before entering the view runtime.
+*&  If an event of the view ends the program (popup + LEAVE PROGRAM), the
+*&  job finishes without a result and the engine reads this marker to say
+*&  so, instead of guessing at a dump. The export is committed with the
+*&  program's normal end; a dump rolls it back, which tells the two apart.
+*&---------------------------------------------------------------------*
+FORM mark_progress
+  USING iv_view   TYPE any
+        iv_row    TYPE i
+        iv_action TYPE any
+        iv_done   TYPE i
+        iv_total  TYPE i.
+  DATA ls_q TYPE ty_progress.
+  ls_q-view       = iv_view.
+  ls_q-row        = iv_row.
+  ls_q-action     = iv_action.
+  ls_q-rows_done  = iv_done.
+  ls_q-rows_total = iv_total.
+  EXPORT data = ls_q TO DATABASE indx(ZQ) ID lv_runid.
 ENDFORM.
 
 *&---------------------------------------------------------------------*

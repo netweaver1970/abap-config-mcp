@@ -67,6 +67,19 @@ it returns `STATUS: pending` + `run_id`. `customizing_apply` then polls
 `customizing_status` for ~25 s (well under the MCP client's 60 s ceiling). If
 still running, it hands back the `run_id` to poll manually.
 
+### A job that finishes without a result
+Before each call into the view runtime the writer leaves a progress marker in
+INDX(`ZQ`) (view, row, action, rows done). A normal program end commits it; a
+dump rolls it back. When a job is finished (TBTCO `F`) but stored no result,
+`status` says why from that evidence instead of guessing:
+- a dump in `SNAP` for the job's user during its run → "ST22 has N dump(s)";
+- the `ZQ` marker → "the view runtime of V ended the program at row n"
+  (typically a maintenance event: popup, then `LEAVE PROGRAM`), with the rows
+  written before that point, which were committed but not recorded;
+- neither → "no dump; the program was left early".
+It also says when the request of the run holds no objects (for example one the
+run created), so it can be deleted.
+
 ---
 
 ## Delivery-class routing (`dd02l-contflag`)
@@ -250,6 +263,13 @@ DRY RUN by default; `commit: true` to apply.
 - Governed transport selection (reuse / list / create-new).
 
 ## Known limits
+- **Views whose events need a dialog.** The engine scans the view's maintenance
+  events (`TVIMF`: the event FORM and the FORMs it PERFORMs, one level, in the
+  view's function group). A popup or `CALL SCREEN` together with `LEAVE PROGRAM`
+  / `LEAVE TO TRANSACTION` in one event makes the view not headless-safe: the dry
+  run says so, and a commit is refused before any request is created (V_TCURF,
+  event 19 `WARNING_TO_PREVENT_CHANGES`). A popup alone is reported as a warning.
+  Maintain such views in SM30, or by batch input of the maintenance transaction.
 - **Delete** requires a maintenance view (it runs through the SM30 view runtime).
   In a recording client it needs a Customizing request; in a non-recording client
   it deletes through the view without one.

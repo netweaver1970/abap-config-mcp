@@ -102,7 +102,7 @@ CLASS zcl_mcp_cust_engine DEFINITION
 
   PUBLIC SECTION.
     INTERFACES if_http_extension.
-    CONSTANTS c_version TYPE string VALUE '0.13.0'.
+    CONSTANTS c_version TYPE string VALUE '0.13.1'.
 
   PRIVATE SECTION.
     TYPES: ty_tabkey_tt TYPE STANDARD TABLE OF trobj_name WITH DEFAULT KEY.
@@ -191,6 +191,16 @@ CLASS zcl_mcp_cust_engine DEFINITION
              cdate     TYPE d,
              ctime     TYPE t,
            END OF ty_jhandle.
+
+    " Progress marker the writer report EXPORTs to INDX(ZQ) before each call into
+    " the view runtime (same layout as ZMCP_CUST_WRITE's ty_progress: positional).
+    TYPES: BEGIN OF ty_progress,
+             view       TYPE string,
+             row        TYPE i,
+             action     TYPE string,
+             rows_done  TYPE i,
+             rows_total TYPE i,
+           END OF ty_progress.
 
     TYPES: BEGIN OF ty_response,
              status       TYPE string,
@@ -622,6 +632,20 @@ CLASS zcl_mcp_cust_engine DEFINITION
     METHODS job_log_errors
       IMPORTING iv_jobname  TYPE btcjob
                 iv_jobcount TYPE btcjobcnt
+      CHANGING  ct_messages TYPE stringtab.
+
+    METHODS no_result_diagnosis
+      IMPORTING iv_run_id   TYPE csequence
+                is_jh       TYPE ty_jhandle
+      CHANGING  ct_messages TYPE stringtab.
+
+    METHODS view_event_risks
+      IMPORTING iv_view     TYPE csequence
+      EXPORTING et_findings TYPE stringtab
+                ev_blocking TYPE abap_bool.
+
+    METHODS add_view_risks
+      IMPORTING iv_view     TYPE csequence
       CHANGING  ct_messages TYPE stringtab.
 
     "! Age out finished/aborted run artifacts (INDX ZJ/ZR/ZP) whose job handle is
@@ -3007,6 +3031,7 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
         APPEND |DRY RUN — { rs_resp-rows_planned } row(s) planned|
           TO rs_resp-messages.
       ENDIF.
+      add_view_risks( EXPORTING iv_view = is_req-view_name CHANGING ct_messages = rs_resp-messages ).
       /ui2/cl_json=>serialize(
         EXPORTING data        = <plan>
                   pretty_name = /ui2/cl_json=>pretty_mode-none
@@ -3131,6 +3156,22 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
       <one> = <row>.
       APPEND build_tabkey( iv_table = is_req-table ir_row = lr_one ) TO lt_keys.
     ENDLOOP.
+
+    " A view whose events show a popup and end the program (V_TCURF event 19:
+    " POPUP_TO_CONFIRM, then LEAVE PROGRAM) ends the background job before
+    " anything is written. Refuse before a request is created for it.
+    IF lv_do_record = abap_true AND is_req-view_name IS NOT INITIAL.
+      view_event_risks( EXPORTING iv_view     = is_req-view_name
+                        IMPORTING et_findings = DATA(lt_vrisk)
+                                  ev_blocking = DATA(lv_vblock) ).
+      IF lv_vblock = abap_true.
+        cs_resp-status = 'error'.
+        APPEND LINES OF lt_vrisk TO cs_resp-messages.
+        APPEND |Not written, and no request created: the engine cannot run { is_req-view_name } headlessly. | &&
+               |Maintain these rows in SM30, or by batch input of its maintenance transaction.| TO cs_resp-messages.
+        RETURN.
+      ENDIF.
+    ENDIF.
 
     IF lv_do_record = abap_true.
       " ── Batch-job path: job handles ENQUEUE/TR_OBJECTS_INSERT/MODIFY/COMMIT ──
@@ -3392,6 +3433,7 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
     IF is_req-commit = abap_false.
       rs_resp-status = 'ok'.
       APPEND |DRY RUN — { rs_resp-rows_planned } row(s) planned| TO rs_resp-messages.
+      add_view_risks( EXPORTING iv_view = is_req-view_name CHANGING ct_messages = rs_resp-messages ).
       /ui2/cl_json=>serialize(
         EXPORTING data        = <plan>
                   pretty_name = /ui2/cl_json=>pretty_mode-none
@@ -3723,6 +3765,7 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
       rs_resp-status = 'ok'.
       APPEND |DRY RUN — { rs_resp-rows_planned } row(s) would be deleted via { is_req-view_name }|
         TO rs_resp-messages.
+      add_view_risks( EXPORTING iv_view = is_req-view_name CHANGING ct_messages = rs_resp-messages ).
       /ui2/cl_json=>serialize(
         EXPORTING data        = <plan>
                   pretty_name = /ui2/cl_json=>pretty_mode-none
@@ -3743,6 +3786,18 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
       <one> = <row>.
       APPEND build_tabkey( iv_table = is_req-table ir_row = lr_one ) TO lt_keys.
     ENDLOOP.
+
+    " A view whose events show a popup and end the program writes nothing
+    " in the background job: refuse before submitting it.
+    view_event_risks( EXPORTING iv_view     = is_req-view_name
+                      IMPORTING et_findings = DATA(lt_vrisk)
+                                ev_blocking = DATA(lv_vblock) ).
+    IF lv_vblock = abap_true.
+      rs_resp-status = 'error'.
+      APPEND LINES OF lt_vrisk TO rs_resp-messages.
+      APPEND |Not deleted: the engine cannot run { is_req-view_name } headlessly. Delete these rows in SM30, or by batch input of its maintenance transaction.| TO rs_resp-messages.
+      RETURN.
+    ENDIF.
 
     " ── Recorded delete via the background writer (action 'DEL') ─────────────
     DATA(ls_wreq)  = is_req.
@@ -4089,17 +4144,278 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
                |TBTCO 'A') — no result was written.| TO rs_resp-messages.
         job_log_errors( EXPORTING iv_jobname = ls_jh-jobname iv_jobcount = ls_jh-jobcount
                         CHANGING  ct_messages = rs_resp-messages ).
-      WHEN 'F'.                       " finished but wrote no ZR result → dumped mid-run
+      WHEN 'F'.                       " finished but wrote no ZR result → left early
         rs_resp-status = 'aborted'.
-        APPEND |Job { ls_jh-jobname }/{ ls_jh-jobcount } FINISHED (TBTCO 'F') but produced no | &&
-               |result — it likely dumped mid-run. Check ST22.| TO rs_resp-messages.
-        job_log_errors( EXPORTING iv_jobname = ls_jh-jobname iv_jobcount = ls_jh-jobcount
-                        CHANGING  ct_messages = rs_resp-messages ).
+        no_result_diagnosis( EXPORTING iv_run_id   = is_req-run_id
+                                       is_jh       = ls_jh
+                             CHANGING  ct_messages = rs_resp-messages ).
       WHEN OTHERS.
         rs_resp-status = 'pending'.
         APPEND |Job { ls_jh-jobname }/{ ls_jh-jobcount } TBTCO status '{ lv_jstat }'|
           TO rs_resp-messages.
     ENDCASE.
+  ENDMETHOD.
+
+  METHOD no_result_diagnosis.
+    " The job finished (TBTCO 'F') but stored no result in INDX(ZR). Say why,
+    " from evidence rather than a guess: a dump in SNAP during the job's run,
+    " or the writer's progress marker in INDX(ZQ), which only survives a normal
+    " program end (a dump rolls it back). Then say what became of the request.
+    DATA: ls_q     TYPE ty_progress,
+          lv_dumps TYPE i.
+    SELECT SINGLE strtdate, strttime, enddate, endtime FROM tbtco
+      WHERE jobname = @is_jh-jobname AND jobcount = @is_jh-jobcount
+      INTO @DATA(ls_t).
+    SELECT SINGLE authcknam FROM tbtcp
+      WHERE jobname = @is_jh-jobname AND jobcount = @is_jh-jobcount AND stepcount = 1
+      INTO @DATA(lv_juser).
+    IF ls_t-strtdate IS NOT INITIAL.
+      IF ls_t-strtdate = ls_t-enddate.
+        SELECT COUNT(*) FROM snap INTO @lv_dumps
+          WHERE datum = @ls_t-strtdate AND uzeit BETWEEN @ls_t-strttime AND @ls_t-endtime
+            AND uname = @lv_juser AND seqno = '000'.
+      ELSE.
+        SELECT COUNT(*) FROM snap INTO @lv_dumps
+          WHERE datum BETWEEN @ls_t-strtdate AND @ls_t-enddate
+            AND uname = @lv_juser AND seqno = '000'.
+      ENDIF.
+    ENDIF.
+    DATA(lv_job) = |Job { is_jh-jobname }/{ is_jh-jobcount }|.
+    DATA(lv_win) = |{ ls_t-strtdate DATE = ISO } { ls_t-strttime TIME = ISO }–{ ls_t-endtime TIME = ISO }|.
+
+    IMPORT data = ls_q FROM DATABASE indx(ZQ) ID iv_run_id.
+    DATA(lv_marker) = xsdbool( sy-subrc = 0 ).
+
+    IF lv_dumps > 0.
+      APPEND |{ lv_job } FINISHED (TBTCO 'F') without storing a result. ST22 has { lv_dumps } dump(s) for { lv_juser } during the job ({ lv_win }): see ST22.|
+        TO ct_messages.
+    ELSEIF lv_marker = abap_true.
+      APPEND |{ lv_job } ended normally but before storing its result: the view runtime of { ls_q-view } ended the program at row { ls_q-row } of { ls_q-rows_total } ({ ls_q-action }). | &&
+             |Typically a maintenance-view event shows a popup and then does LEAVE PROGRAM; in a background job the popup takes its default answer. No dump in ST22.|
+        TO ct_messages.
+      IF ls_q-rows_done > 0.
+        APPEND |{ ls_q-rows_done } row(s) were written before that point and committed with the program's end, | &&
+               |but they were not recorded on the request. Check the table and record them by hand if they should be transported.|
+          TO ct_messages.
+      ELSE.
+        APPEND |Nothing was written.| TO ct_messages.
+      ENDIF.
+      APPEND |Maintain { ls_q-view } in SM30, or by batch input of its maintenance transaction; the dry run now flags such views.| TO ct_messages.
+    ELSE.
+      APPEND |{ lv_job } FINISHED (TBTCO 'F') without storing a result, and ST22 has no dump for { lv_juser } during the job ({ lv_win }): the program was left early (LEAVE PROGRAM or similar).|
+        TO ct_messages.
+    ENDIF.
+    job_log_errors( EXPORTING iv_jobname = is_jh-jobname iv_jobcount = is_jh-jobcount
+                    CHANGING  ct_messages = ct_messages ).
+
+    " The request: when it holds nothing, say so, so nobody has to wonder.
+    IF is_jh-transport IS NOT INITIAL.
+      DATA lv_req TYPE trkorr.
+      SELECT SINGLE strkorr FROM e070 WHERE trkorr = @is_jh-transport INTO @lv_req.
+      IF lv_req IS INITIAL.
+        lv_req = is_jh-transport.
+      ENDIF.
+      DATA lt_korr TYPE RANGE OF trkorr.
+      APPEND VALUE #( sign = 'I' option = 'EQ' low = lv_req ) TO lt_korr.
+      SELECT trkorr FROM e070 WHERE strkorr = @lv_req INTO TABLE @DATA(lt_tasks).
+      LOOP AT lt_tasks INTO DATA(ls_task).
+        APPEND VALUE #( sign = 'I' option = 'EQ' low = ls_task-trkorr ) TO lt_korr.
+      ENDLOOP.
+      DATA lv_objs TYPE i.
+      SELECT COUNT(*) FROM e071 INTO @lv_objs WHERE trkorr IN @lt_korr.
+      IF lv_objs = 0.
+        APPEND |Request { lv_req } holds no objects: nothing was recorded on it. If this run created it, it can be deleted in SE09.| TO ct_messages.
+      ENDIF.
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD add_view_risks.
+    " Dry run: report what the view's maintenance events would do in the
+    " background job, before a commit creates a request for it.
+    view_event_risks( EXPORTING iv_view     = iv_view
+                      IMPORTING et_findings = DATA(lt_f)
+                                ev_blocking = DATA(lv_block) ).
+    APPEND LINES OF lt_f TO ct_messages.
+    IF lv_block = abap_true.
+      APPEND |A commit would be refused: { iv_view } cannot be written headlessly. Maintain these rows in SM30, or by batch input of its maintenance transaction.| TO ct_messages.
+    ENDIF.
+  ENDMETHOD.
+
+
+  METHOD view_event_risks.
+    " Scan the view's maintenance events (TVIMF) for dialog steps: the FORM of
+    " each event and the FORMs it PERFORMs (one level), in the includes of the
+    " view's function group. A popup takes its default answer in the background
+    " job; together with LEAVE PROGRAM / LEAVE TO TRANSACTION it can end the job
+    " before anything is written (V_TCURF event 19, CAR 2026-12-12). Generic
+    " maintenance includes (LSVIM*, LSVCM*) are not scanned: the runtime runs
+    " them with SUPPRESSDIALOG.
+    TYPES: BEGIN OF ty_ev,
+             event    TYPE tvimf-event,
+             formname TYPE tvimf-formname,
+           END OF ty_ev,
+           BEGIN OF ty_todo,
+             form  TYPE string,
+             event TYPE string,
+             chain TYPE string,
+             depth TYPE i,
+           END OF ty_todo,
+           BEGIN OF ty_flags,
+             event  TYPE string,
+             chain  TYPE string,
+             pops   TYPE string,
+             screen TYPE abap_bool,
+             leave  TYPE string,
+           END OF ty_flags.
+    DATA: lt_ev    TYPE STANDARD TABLE OF ty_ev WITH DEFAULT KEY,
+          lt_todo  TYPE STANDARD TABLE OF ty_todo WITH DEFAULT KEY,
+          lt_flags TYPE STANDARD TABLE OF ty_flags WITH DEFAULT KEY,
+          lt_all   TYPE stringtab,
+          lt_rep   TYPE stringtab,
+          lt_done  TYPE stringtab,
+          lv_area  TYPE tvdir-area,
+          lv_prog  TYPE progname,
+          lv_pre   TYPE string,
+          lv_ns    TYPE string,
+          lv_rest  TYPE string,
+          lv_sub   TYPE string,
+          lv_l     TYPE string,
+          lv_o     TYPE i,
+          lv_i     TYPE i VALUE 1.
+    FIELD-SYMBOLS <fl> TYPE ty_flags.
+
+    CLEAR: et_findings, ev_blocking.
+    DATA(lv_view) = to_upper( condense( CONV string( iv_view ) ) ).
+    IF lv_view IS INITIAL.
+      RETURN.
+    ENDIF.
+    SELECT event, formname FROM tvimf WHERE tabname = @lv_view INTO TABLE @lt_ev.
+    IF lt_ev IS INITIAL.
+      RETURN.
+    ENDIF.
+    SELECT SINGLE area FROM tvdir WHERE tabname = @lv_view INTO @lv_area.
+    IF lv_area IS INITIAL.
+      RETURN.
+    ENDIF.
+    IF lv_area(1) = '/'.
+      DATA(lv_areas) = CONV string( lv_area ).
+      FIND REGEX '^(/[^/]+/)(.+)$' IN lv_areas SUBMATCHES lv_ns lv_rest.
+      lv_prog = |{ lv_ns }SAPL{ lv_rest }|.
+      lv_pre  = |{ lv_ns }L{ lv_rest }|.
+    ELSE.
+      lv_prog = |SAPL{ lv_area }|.
+      lv_pre  = |L{ lv_area }|.
+    ENDIF.
+
+    SELECT include FROM d010inc WHERE master = @lv_prog INTO TABLE @DATA(lt_inc).
+    LOOP AT lt_inc INTO DATA(ls_inc).
+      DATA(lv_inc) = CONV string( ls_inc-include ).
+      CHECK lv_inc CP |{ lv_pre }*| OR lv_inc CP 'Z*' OR lv_inc CP 'Y*'.
+      CLEAR lt_rep.
+      READ REPORT ls_inc-include INTO lt_rep.
+      CHECK sy-subrc = 0.
+      LOOP AT lt_rep INTO lv_l.
+        CHECK lv_l IS NOT INITIAL.
+        CHECK lv_l(1) <> '*'.
+        FIND '"' IN lv_l MATCH OFFSET lv_o.
+        IF sy-subrc = 0.
+          lv_l = substring( val = lv_l len = lv_o ).
+        ENDIF.
+        lv_l = to_upper( condense( lv_l ) ).
+        IF lv_l IS NOT INITIAL.
+          APPEND lv_l TO lt_all.
+        ENDIF.
+      ENDLOOP.
+    ENDLOOP.
+    IF lt_all IS INITIAL.
+      RETURN.
+    ENDIF.
+
+    LOOP AT lt_ev INTO DATA(ls_ev) WHERE formname IS NOT INITIAL.
+      APPEND VALUE #( form  = to_upper( ls_ev-formname )
+                      event = CONV string( ls_ev-event )
+                      chain = to_upper( ls_ev-formname )
+                      depth = 0 ) TO lt_todo.
+    ENDLOOP.
+
+    WHILE lv_i <= lines( lt_todo ).
+      DATA(ls_t) = lt_todo[ lv_i ].
+      lv_i = lv_i + 1.
+      READ TABLE lt_done WITH KEY table_line = |{ ls_t-event }:{ ls_t-form }| TRANSPORTING NO FIELDS.
+      IF sy-subrc = 0.
+        CONTINUE.
+      ENDIF.
+      APPEND |{ ls_t-event }:{ ls_t-form }| TO lt_done.
+      READ TABLE lt_flags ASSIGNING <fl> WITH KEY event = ls_t-event.
+      IF sy-subrc <> 0.
+        APPEND VALUE #( event = ls_t-event chain = ls_t-chain ) TO lt_flags ASSIGNING <fl>.
+      ENDIF.
+
+      DATA(lv_in) = abap_false.
+      LOOP AT lt_all INTO lv_l.
+        IF lv_in = abap_false.
+          IF lv_l = |FORM { ls_t-form }.| OR lv_l CP |FORM { ls_t-form } *|.
+            lv_in = abap_true.
+          ENDIF.
+          CONTINUE.
+        ENDIF.
+        IF lv_l CP 'ENDFORM*'.
+          EXIT.
+        ENDIF.
+        CLEAR lv_sub.
+        FIND REGEX `'([A-Z0-9_/]*POPUP[A-Z0-9_/]*)'` IN lv_l SUBMATCHES lv_sub.
+        IF lv_sub IS NOT INITIAL AND <fl>-pops NS lv_sub.
+          <fl>-pops = COND #( WHEN <fl>-pops IS INITIAL THEN lv_sub ELSE |{ <fl>-pops }, { lv_sub }| ).
+          IF ls_t-depth > 0 AND <fl>-chain NS ls_t-form.
+            <fl>-chain = |{ <fl>-chain } → { ls_t-form }|.
+          ENDIF.
+        ENDIF.
+        IF lv_l CS 'CALL SCREEN'.
+          <fl>-screen = abap_true.
+        ENDIF.
+        IF lv_l CS 'LEAVE PROGRAM' AND <fl>-leave NS 'LEAVE PROGRAM'.
+          <fl>-leave = COND #( WHEN <fl>-leave IS INITIAL THEN `LEAVE PROGRAM` ELSE |{ <fl>-leave }, LEAVE PROGRAM| ).
+        ENDIF.
+        IF lv_l CS 'LEAVE TO TRANSACTION' AND <fl>-leave NS 'LEAVE TO TRANSACTION'.
+          <fl>-leave = COND #( WHEN <fl>-leave IS INITIAL THEN `LEAVE TO TRANSACTION` ELSE |{ <fl>-leave }, LEAVE TO TRANSACTION| ).
+        ENDIF.
+        IF ls_t-depth = 0.
+          CLEAR lv_sub.
+          FIND REGEX '^PERFORM ([A-Z0-9_/]+)' IN lv_l SUBMATCHES lv_sub.
+          IF lv_sub IS NOT INITIAL.
+            APPEND VALUE #( form  = lv_sub
+                            event = ls_t-event
+                            chain = |{ ls_t-chain } → { lv_sub }|
+                            depth = 1 ) TO lt_todo.
+          ENDIF.
+        ENDIF.
+      ENDLOOP.
+    ENDWHILE.
+
+    LOOP AT lt_flags ASSIGNING <fl>.
+      CHECK <fl>-pops IS NOT INITIAL OR <fl>-screen = abap_true OR <fl>-leave IS NOT INITIAL.
+      DATA(lv_what) = ``.
+      IF <fl>-pops IS NOT INITIAL.
+        lv_what = |shows a popup ({ <fl>-pops })|.
+      ENDIF.
+      IF <fl>-screen = abap_true.
+        lv_what = COND #( WHEN lv_what IS INITIAL THEN `calls a screen (CALL SCREEN)` ELSE |{ lv_what }, calls a screen (CALL SCREEN)| ).
+      ENDIF.
+      IF <fl>-leave IS NOT INITIAL.
+        lv_what = COND #( WHEN lv_what IS INITIAL THEN |ends the program ({ <fl>-leave })| ELSE |{ lv_what } and ends the program ({ <fl>-leave })| ).
+      ENDIF.
+      IF <fl>-leave IS NOT INITIAL AND ( <fl>-pops IS NOT INITIAL OR <fl>-screen = abap_true ).
+        ev_blocking = abap_true.
+        APPEND |View { lv_view } is not headless-safe: event { <fl>-event } (FORM { <fl>-chain }) { lv_what }. | &&
+               |The engine writes through the view runtime in a background job, where the popup takes its default answer, | &&
+               |and the event can end the job before anything is written.|
+          TO et_findings.
+      ELSE.
+        APPEND |View { lv_view }: event { <fl>-event } (FORM { <fl>-chain }) { lv_what }. In the background job a popup takes its default answer; check the result.|
+          TO et_findings.
+      ENDIF.
+    ENDLOOP.
   ENDMETHOD.
 
 
@@ -4171,6 +4487,7 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
         DELETE FROM DATABASE indx(ZJ) ID lv_srt.
         DELETE FROM DATABASE indx(ZR) ID lv_srt.
         DELETE FROM DATABASE indx(ZP) ID lv_srt.
+        DELETE FROM DATABASE indx(ZQ) ID lv_srt.
       ENDIF.
     ENDLOOP.
   ENDMETHOD.
