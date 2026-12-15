@@ -1612,9 +1612,19 @@ Parameters:
   onlyMissing      Skip rows whose key exists (default true: idempotent)
   transport | createTransport | workItem   Transport selection, see Transport selection
   recordTransport  false for a direct, untransported sandbox write
+  batchInput       true to write a view that needs a dialog by batch input of SM30 (below)
   connectionId     System id
 → Returns: the planned or written rows, and the transport they were recorded on
 ```
+
+**Views that need a dialog (engine 0.14.0).** Some maintenance views show a popup in an event
+and then end the program (V_TCURF, event 19), so the headless view runtime cannot write them.
+The dry run names the event, and a commit is refused unless you set `batchInput: true`. Then
+the writer job runs SM30 by batch input: it answers the popups with option 1, checks each entry
+with Enter, saves it with the request (success means "Data was saved", SV 018), and records the
+keys only when SM30 did not. Values go in the way a user types them, so conversion exits apply
+(for example the inverted date of TCURF-GDATU). New entries only; updates and deletes of such
+views stay manual. Details: [spec 004](docs/specs/004-view-batch-input-fallback.md).
 
 #### `retail_listing`
 List articles into retail assortments through SAP's standard listing engine (`EXECUTE_LISTING_ART_ASSORT_RFC`). Listing extends each article to the assortment's sites (plant and valuation segments) and writes the `WLK1` listing conditions; a general assortment propagates to all its assigned sites. Dry run by default. Before listing it checks two retail settings that make SAP's listing write nothing or stop without failing: with "Create listing conditions" (TWPA-LIKON, transaction WSS1) set, SAP writes no `WLK1`, so a commit stops and says so; an assortment without merchandise categories (WRS6) gets a warning, because a listing procedure that checks them stops with WM 589. With engine 0.13.0 it also shows the `retail_check` problems of each requested article and assortment pair (sales view, listing procedure, merchandise category in the assortment). After a commit it reports the number of `WLK1` rows actually written.
