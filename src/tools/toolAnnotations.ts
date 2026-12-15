@@ -42,7 +42,7 @@ export const TOOL_HINTS: Record<string, ToolHints> = {
   describe_database_table: READ, search_database_tables: READ,
   customizing_read: READ, customizing_describe: READ, customizing_diff: READ, retail_check: READ,
   customizing_plan_change: READ,      // dry run only
-  img_search: READ, customizing_engine_ping: READ, customizing_status: READ,
+  img_search: READ, customizing_engine_ping: READ, customizing_status: READ, customizing_records: READ,
   hana_memory_report: READ, abap_memory_report: READ,
   bw_capabilities: READ, bw_list: READ, bw_read: READ, bw_where_used: READ,
   abap_debug_stack: READ, abap_debug_variable: READ,

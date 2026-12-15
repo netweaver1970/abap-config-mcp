@@ -28,6 +28,15 @@ export interface ConnectionConfig {
    * ADT — read-only, a subset of the tools (see docs/soap-rfc-connections.md).
    */
   protocol?: "adt" | "soap-rfc"
+  /**
+   * Approval gate (spec 005): "required" = a customizing commit runs only a package that the user
+   * approved with `abap-config-mcp approve <hash>`. Default "off". Env ABAP_MCP_APPROVAL overrides.
+   */
+  approval?: "required" | "off"
+  /** A Markdown configuration record per commit (default: on when approval is required). Env ABAP_MCP_RECORD. */
+  record?: boolean
+  /** Directory for the records (default ~/.abap-config-mcp/records). Env ABAP_MCP_RECORDS. */
+  records?: string
 }
 
 export interface ServerConfig {

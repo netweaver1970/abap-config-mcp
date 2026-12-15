@@ -9,6 +9,7 @@ import { serverMode, assertGovernedLogon } from "./mode"
 import { createMcpServer } from "./server"
 import { log, ensureConnected, listConnections, startKeepAlive, stopKeepAlive, closeSessionConnections, closeAllConnections, applySessionCredentials, endSessionCredentials, setServerBindLoopback } from "./connections"
 import { ENGINE_VERSION } from "./abap/zcl_mcp_cust_engine"
+import { runCli, CLI_COMMANDS } from "./cli"
 import { version as SERVER_VERSION } from "../package.json"
 
 // ─── Process-level safety net ──────────────────────────────────────────────
@@ -360,7 +361,12 @@ async function start(): Promise<void> {
   process.on("SIGTERM", () => shutdown("SIGTERM"))
 }
 
-start().catch(err => {
-  log("ERROR", "Fatal startup error", err)
-  process.exit(1)
-})
+// `abap-config-mcp approve|approvals|reject|audit`: the user's side of the approval gate (src/cli.ts)
+if (CLI_COMMANDS.has(process.argv[2] ?? "")) {
+  runCli(process.argv.slice(2)).then(code => process.exit(code), err => { console.error(err); process.exit(1) })
+} else {
+  start().catch(err => {
+    log("ERROR", "Fatal startup error", err)
+    process.exit(1)
+  })
+}

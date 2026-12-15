@@ -24,6 +24,8 @@ import { wrapServerWithSoapRfcRouting } from "./soapRfcRouting"
 import { GOVERNED_ABAP_HANDLERS } from "./abapEngineRead"
 import { wrapServerWithTierGating, getMaxTier } from "./riskTiers"
 import { wrapServerWithAnnotations } from "./toolAnnotations"
+import { wrapServerWithGovernance } from "../governance/gate"
+import { registerGovernanceTools } from "../governance/tools"
 import { log } from "../connections"
 import { serverMode, wrapServerWithModeGating, GOVERNED_TOOLS } from "../mode"
 import { groupingServer, toolSurface, type ToolSurface } from "./toolGroups"
@@ -76,7 +78,9 @@ function registerTools(server: McpServer): void {
 
   // Outermost: every tool carries MCP annotations (read-only, destructive,
   // idempotent) from one hand-checked table — see toolAnnotations.ts.
-  const target = wrapServerWithAnnotations(moded)
+  // Between the two: the approval gate and configuration record on the customizing writes
+  // (spec 005, docs/governance.md). Off unless a connection or the environment switches it on.
+  const target = wrapServerWithAnnotations(wrapServerWithGovernance(moded))
   log("INFO", `Registering tools with ABAP_MCP_MAX_TIER=${maxTier}` +
     (maxTier < 2 ? " — higher-tier tools will be hidden" : " (full surface)"))
 
@@ -98,6 +102,7 @@ function registerTools(server: McpServer): void {
   registerSiteCopyTool(target)
   registerRetailTools(target)
   registerRetailBuildTool(target)
+  registerGovernanceTools(target)
   registerBwTools(target)
   registerEngineDeployTools(target)
 

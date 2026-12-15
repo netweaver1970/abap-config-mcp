@@ -145,7 +145,7 @@ export const TOOL_GROUPS: GroupDef[] = [
       { action: "change_owner", tool: "manage_transport_requests", fixed: { action: "change_owner" }, params: ["transportNumber", "newOwner"], required: ["transportNumber", "newOwner"], summary: "Give a request to another user." },
       { action: "move", tool: "transport_move" },
     ] },
-  { name: "customizing", title: "Customizing (read)", intro: "Customizing (IMG/SPRO): find activities, describe and read maintenance objects and tables, compare keys, plan a change, show the system's recording status, check retail readiness. Read-only.",
+  { name: "customizing", title: "Customizing (read)", intro: "Customizing (IMG/SPRO): find activities, describe and read maintenance objects and tables, compare keys, plan a change, show the system's recording status, check retail readiness, list configuration records. Read-only.",
     actions: [
       { action: "search", tool: "img_search" },
       { action: "describe", tool: "customizing_describe" },
@@ -154,6 +154,7 @@ export const TOOL_GROUPS: GroupDef[] = [
       { action: "plan", tool: "customizing_plan_change" },
       { action: "status", tool: "customizing_status" },
       { action: "retail_check", tool: "retail_check" },
+      { action: "records", tool: "customizing_records" },
     ] },
   { name: "customizing_write", title: "Customizing (write)", intro: "Change customizing through the engine's SM30 path, recorded on Customizing requests: copy or delete entries, create entries, copy or delete a whole org unit, list articles, copy retail sites, maintain assortments, merchandise categories and retail articles.",
     actions: [
