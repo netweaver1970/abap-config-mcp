@@ -270,6 +270,12 @@ DRY RUN by default; `commit: true` to apply.
   run says so, and a commit is refused before any request is created (V_TCURF,
   event 19 `WARNING_TO_PREVENT_CHANGES`). A popup alone is reported as a warning.
   Maintain such views in SM30, or by batch input of the maintenance transaction.
+- **Fields the screen derives.** Some maintenance screens compute a view field from
+  screen-only fields in their PAI. Example: V_T052 (OBB8) sets `ZDART` from four
+  checkboxes (`R052-X*`, module `DATUMSART_PRUEFEN`). A headless write cannot set
+  those, so the value passed is replaced, and SAP still reports success. The
+  configuration record's re-read ([governance.md](governance.md)) reports such a row
+  as `differs`. Batch input of the transaction (spec 004) fills the checkboxes.
 - **Delete** requires a maintenance view (it runs through the SM30 view runtime).
   In a recording client it needs a Customizing request; in a non-recording client
   it deletes through the view without one.

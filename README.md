@@ -430,6 +430,18 @@ governed customizing), or `2`/unset (full Dev surface). Tools above the ceiling 
 **not registered at all**, and any *unclassified* tool defaults to Tier 2 — a new tool
 is never silently exposed on a restricted server.
 
+### 4a. Approval gate and configuration records (optional)
+
+A connection can require **approval** for customizing commits: the dry run saves a package
+(the call, SAP's plan and the rows as they are now), the user approves it in their own terminal
+with `abap-config-mcp approve <hash>`, and only then does the commit run, once, after a fresh check
+that SAP has not changed. Every commit then gets a **configuration record**: the rows are read back
+and compared field by field, the keys are looked up on the request (E071K), and a Markdown record
+(IMG activity, request, before/after per field, verification, approval) plus a hash-chained audit
+line are written. Switch it on with `"approval": "required"` on a connection (or
+`ABAP_MCP_APPROVAL=required`); `"record": true` gives records without approval.
+Details, the CLI and the limits: **[docs/governance.md](docs/governance.md)**.
+
 ### Transport selection
 
 Every tool that records onto a transport — `create_abap_object`, `write_abap_object_source`,
@@ -1827,6 +1839,11 @@ Parameters:
 |---|---|
 | `ABAP_MCP_CONFIG` | Path to config JSON file (overrides default search paths) |
 | `ABAP_MCP_MODE` | `governed` (default) or `legacy-adt` (`direct` before 2.1, still accepted); `governed` makes no ADT calls and registers only the engine-based tools. Also settable as `"mode"` in the `server` section of the config file; the variable wins. See [Two ways to run it](#two-ways-to-run-it) |
+| `ABAP_MCP_APPROVAL` | `required` makes every connection's customizing commits need an approved package; see [docs/governance.md](docs/governance.md) |
+| `ABAP_MCP_RECORD` | `on`/`off`: a configuration record per commit (default: on when approval is required) |
+| `ABAP_MCP_RECORDS` | Directory for configuration records (default `~/.abap-config-mcp/records`) |
+| `ABAP_MCP_APPROVAL_TTL` | Hours a package can be approved and run (default 24) |
+| `ABAP_MCP_HOME` | Directory for packages, approvals, the approval key and the audit log (default `~/.abap-config-mcp`) |
 | `ABAP_MCP_DATA_TOOLS` | `1` switches on `execute_data_query` and `read_table_contents`, off by default; see [SAP's API Policy](#6-saps-api-policy-where-this-server-stands) |
 
 ---

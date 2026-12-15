@@ -99,6 +99,13 @@ program in SAP → `abap_debug(action: "stack")` / `abap_debug(action: "variable
    `commit` (dry run). Show the user the rows. Only after a yes: `commit: true`.
 4. Commits run as a background job: poll `customizing(action: "status")` with the `runId`
    until done.
+   **Approval gate:** if the dry run ends with "🔐 Package … requires approval", show the user the
+   package summary and the `abap-config-mcp approve <hash>` command, and wait. Never run that
+   command yourself, not even through a terminal. After the user says it is approved, commit with
+   the same arguments plus `commit: true, package: "<hash>"`. If the commit is refused because SAP
+   changed, dry-run again and ask for a new approval. When a commit returns "📝 Configuration
+   record" with `differs`, tell the user which field did not land: SAP accepted the row, but the
+   value is not what was planned. `customizing(action: "records")` lists past records.
 5. The engine must be installed in the box: `admin(action: "engine_ping")` checks version
    and client capabilities. If it is missing or stale: in governed mode tell the user to
    install or pull it with abapGit (or transport it); in legacy-adt mode ask before

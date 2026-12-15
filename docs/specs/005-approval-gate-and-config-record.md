@@ -1,6 +1,7 @@
 # 005: approval gate and configuration record
 
-Status: proposed, not built (15 Dec 2026).
+Status: built and tested on S4 (A4H/250), 15 Dec 2026. User documentation: [docs/governance.md](../governance.md).
+What differs from the proposal is listed at the end, under "As built".
 
 Two additions to customizing writes:
 
@@ -59,7 +60,7 @@ The dry-run result shows a readable summary and the hash, and asks the user to a
 
 ```
 Package 3f9c…a1 (S4 A4H/250): create 1 row in V_T052, request A4HK900123
-  Z045 00  ZDART D  ZTAG1 45  (new key)
+  Z045 00  ZTAG1 45  (new key)
 Approve in your own terminal:  abap-config-mcp approve 3f9c…a1
 ```
 
@@ -202,3 +203,46 @@ and transport functions.
   (CCCATEGORY) is read already; a hard refusal of a commit in a production client is a small follow-up.
 - **BC Set output** (suggested in the comments on the post): a package could also be written as a BC Set
   (SCPR3), so that SAP's own activation applies it. That is worth its own spec.
+
+## As built (15 Dec 2026)
+
+Code: `src/governance/` (store, gate, target, record, tools) and `src/cli.ts`; the gate wraps the
+nine `customizing_write` tools at registration (`wrapServerWithGovernance` in `src/tools/index.ts`).
+Tests: `tests/governance.test.ts`.
+
+Differences from the proposal:
+
+- **Request fixed in advance.** `customizing_write(action: "copy" | "delete" | "create")` gets a package
+  only when the request is named (`transport`, `createTransport`, `workItem` or `recordTransport: false`).
+  Without one, the commit would stop at the transport prompt.
+- **No `risks` field.** A dry run whose engine says "a commit would be refused" (spec 004's
+  view-event scan) gets no package at all.
+- **The re-plan compares the dry run's text**, normalized (run ids and times removed), plus the rows
+  read again. This covers every action without action-specific code.
+- **Table logging.** The record says whether the table has logging (DD09L-PROTOKOLL) and points to
+  SCU3. DBTABLOG is not read: one filter on TABNAME returns too many rows to be useful here.
+- **One read action.** `customizing(action: "records")` lists the records, and with `record` it returns
+  one, so `record` is not a separate action.
+
+Live test on S4, through a separate stdio server with an S4-only config and `approval: "required"`:
+
+| Case | Result |
+|---|---|
+| Dry run, create Z045 with `createTransport` | package, summary "(new key)", request text |
+| Commit without approval | refused, names the approve command |
+| `approve` without a terminal | refused (exit 2) |
+| `approve` with the hash suffix | approved |
+| Commit | written to A4HK900289, record written |
+| Same package again | refused: already ran |
+| Z046 approved, then created by another path, then committed | refused: "SAP changed since package … was approved" |
+| Delete Z045 with its own package | verified: no rows left, key on the request |
+| Create Z045 (ZTAG1 45), delete again | both verified; labels from DDIC; audit chain intact (25 lines) |
+
+The first commit found a real gap. ZDART = D was not written, because OBB8 derives ZDART from screen
+checkboxes (module `DATUMSART_PRUEFEN`). The record said `differs`. See docs/governance.md, "What the
+verification catches", and docs/customizing-engine.md, "Known limits". The same run showed that the
+E071K check was wrong: it looked for the key under the view name, but E071K stores the table name with
+the view as MASTERNAME. That check was fixed before the later cases.
+
+Request A4HK900289 on S4 holds the test keys (T052 Z045/Z046 and T052U). The rows were deleted again,
+so the request carries deletions only. It stays open: release or delete it in SE09.
