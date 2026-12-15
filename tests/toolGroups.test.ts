@@ -78,6 +78,12 @@ describe("grouped surface", () => {
     expect(actionsOf(tools.customizing)).toEqual(["search", "describe", "read", "diff", "plan", "status", "retail_check", "records"])
   })
 
+  it("customizing_write offers batchInput (spec 004) and package (spec 005)", () => {
+    setEnv("governed")
+    const props = (toolsOf(createMcpServer()).customizing_write.inputSchema as any).shape ?? (toolsOf(createMcpServer()).customizing_write.inputSchema as any)
+    expect(Object.keys(props)).toEqual(expect.arrayContaining(["batchInput", "package"]))
+  })
+
   it("read groups are read-only, write groups are not", () => {
     setEnv("legacy-adt")
     const tools = toolsOf(createMcpServer())

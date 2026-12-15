@@ -81,6 +81,8 @@ START-OF-SELECTION.
     PERFORM run_org_copy   USING ls_params CHANGING ls_result.
   ELSEIF ls_params-op = 'LISTING'.
     PERFORM run_listing    USING ls_params CHANGING ls_result.
+  ELSEIF ls_params-op = 'BDC'.
+    PERFORM write_via_bdc  USING ls_params CHANGING ls_result.
   ELSEIF ls_params-view_name IS NOT INITIAL.
     PERFORM write_via_view USING ls_params CHANGING ls_result.
   ELSE.
@@ -761,6 +763,391 @@ FORM write_via_view
     lv_msg = |{ lv_verb } { cs_result-rows_written } row(s) via { lv_view }, but no R3TR TABU { lv_btab } keys were recorded on { lv_trkorr } or its tasks — check the request is a modifiable Customizing request|.
   ENDIF.
   APPEND lv_msg TO cs_result-messages.
+ENDFORM.
+
+*&---------------------------------------------------------------------*
+*&  Batch-input write (op='BDC', spec 004) for a maintenance view whose
+*&  events need a dialog: a popup that ends the program when nobody
+*&  answers it (V_TCURF event 19 WARNING_TO_PREVENT_CHANGES). The engine
+*&  refuses such views on the view-runtime path; with BATCH_INPUT it sends
+*&  them here. SM30 runs by batch input (CALL TRANSACTION, mode N), once
+*&  per new entry, the way a user maintains it:
+*&    SAPMSVMA 0100 (view, Maintain) → each popup the view shows (option 1)
+*&    → New Entries → the entry's fields → Save → request prompt.
+*&  First a probe finds the popups (each run stops where the data ends;
+*&  message 00 344 names that screen), then every entry is checked with
+*&  Enter (/00, nothing saved) before it is saved. New entries only: an
+*&  update or delete would need the row positioned in the list.
+*&  Field values go in as the user would type them (WRITE: user format and
+*&  the output conversion exit). A field with a value that is not on the
+*&  entry screen stops the run: batch input cannot set it.
+*&  Success is SV 018 "Data was saved", not sy-subrc: the run ends with
+*&  1001 when the request prompt does not come. The keys are then recorded
+*&  on the request as on the view-runtime path (record_headless).
+*&---------------------------------------------------------------------*
+FORM write_via_bdc
+  USING    is_params TYPE ty_params
+  CHANGING cs_result TYPE ty_result.
+
+  TYPES: BEGIN OF ty_val,
+           name  TYPE bdcdata-fnam,
+           value TYPE bdcdata-fval,
+         END OF ty_val,
+         ty_vals TYPE STANDARD TABLE OF ty_val WITH DEFAULT KEY.
+  DATA: lr_plan    TYPE REF TO data,
+        lr_entry   TYPE REF TO data,
+        lv_view    TYPE tabname,
+        lv_task    TYPE trkorr,
+        lv_req     TYPE trkorr,
+        ls_tvdir   TYPE tvdir,
+        lv_prog    TYPE progname,
+        lv_list    TYPE sydynnr,
+        lv_new     TYPE sydynnr,
+        lv_onestep TYPE abap_bool,
+        lt_extras  TYPE ty_extras,
+        lt_scr     TYPE SORTED TABLE OF fieldname WITH UNIQUE KEY table_line,
+        lt_popups  TYPE STANDARD TABLE OF sydynnr WITH DEFAULT KEY,
+        lt_written TYPE ty_refs,
+        lt_vals    TYPE ty_vals,
+        lt_bdc     TYPE STANDARD TABLE OF bdcdata WITH DEFAULT KEY,
+        lt_msg     TYPE STANDARD TABLE OF bdcmsgcoll WITH DEFAULT KEY,
+        lv_row     TYPE i,
+        lv_out     TYPE c LENGTH 132,
+        lv_ns      TYPE string,
+        lv_rest    TYPE string,
+        lv_txt     TYPE string,
+        lv_p344    TYPE string,
+        lv_d344    TYPE string,
+        lv_saved   TYPE abap_bool,
+        lv_err     TYPE string.
+  FIELD-SYMBOLS: <plan>  TYPE STANDARD TABLE,
+                 <row>   TYPE any,
+                 <entry> TYPE any,
+                 <fld>   TYPE any,
+                 <xfld>  TYPE any.
+
+  lv_view = to_upper( is_params-view_name ).
+  lv_task = is_params-transport.
+  IF to_upper( is_params-action ) = 'DEL'.
+    cs_result-status = 'error'.
+    APPEND |Batch input of { lv_view } handles new entries only; maintain deletions in SM30.| TO cs_result-messages.
+    RETURN.
+  ENDIF.
+  " The request prompt wants the request, the engine passes the user's task
+  SELECT SINGLE strkorr FROM e070 WHERE trkorr = @lv_task INTO @lv_req.
+  IF lv_req IS INITIAL.
+    lv_req = lv_task.
+  ENDIF.
+  DATA lv_keys0 TYPE i.
+  PERFORM bdc_key_count USING lv_req is_params-table_name CHANGING lv_keys0.
+
+  IF is_params-extras_json IS NOT INITIAL.
+    /ui2/cl_json=>deserialize( EXPORTING json = is_params-extras_json pretty_name = /ui2/cl_json=>pretty_mode-none
+                               CHANGING  data = lt_extras ).
+  ENDIF.
+  TRY.
+      CREATE DATA lr_plan TYPE STANDARD TABLE OF (is_params-table_name).
+      ASSIGN lr_plan->* TO <plan>.
+      /ui2/cl_json=>deserialize( EXPORTING json = is_params-plan_json pretty_name = /ui2/cl_json=>pretty_mode-none
+                                 CHANGING  data = <plan> ).
+      CREATE DATA lr_entry TYPE (lv_view).
+      ASSIGN lr_entry->* TO <entry>.
+    CATCH cx_root INTO DATA(lx_p).
+      cs_result-status = 'error'.
+      APPEND |Batch input of { lv_view }: { lx_p->get_text( ) }| TO cs_result-messages.
+      RETURN.
+  ENDTRY.
+
+  " The view's screens: SAPL<area>, list screen, and where new entries are typed
+  SELECT SINGLE * FROM tvdir WHERE tabname = @lv_view INTO @ls_tvdir.
+  IF sy-subrc <> 0.
+    cs_result-status = 'error'.
+    APPEND |{ lv_view } has no maintenance dialog (TVDIR)| TO cs_result-messages.
+    RETURN.
+  ENDIF.
+  IF ls_tvdir-area(1) = '/'.
+    FIND REGEX '^(/[^/]+/)(.*)$' IN ls_tvdir-area SUBMATCHES lv_ns lv_rest.
+    lv_prog = |{ lv_ns }SAPL{ lv_rest }|.
+  ELSE.
+    lv_prog = |SAPL{ ls_tvdir-area }|.
+  ENDIF.
+  lv_list    = ls_tvdir-liste.
+  lv_onestep = COND #( WHEN ls_tvdir-type = '1' OR ls_tvdir-detail IS INITIAL OR ls_tvdir-detail = '0000'
+                       THEN abap_true ELSE abap_false ).
+  lv_new     = COND #( WHEN lv_onestep = abap_true THEN ls_tvdir-liste ELSE ls_tvdir-detail ).
+
+  " The fields of the entry screen (<VIEW>-<FIELD>)
+  DATA: ls_dyhead TYPE rpy_dyhead,
+        lt_cont   TYPE STANDARD TABLE OF rpy_dycatt WITH DEFAULT KEY,
+        lt_dyfld  TYPE STANDARD TABLE OF rpy_dyfatc WITH DEFAULT KEY,
+        lt_flow   TYPE STANDARD TABLE OF rpy_dyflow WITH DEFAULT KEY,
+        lt_dypar  TYPE STANDARD TABLE OF rpy_dypara WITH DEFAULT KEY.
+  CALL FUNCTION 'RPY_DYNPRO_READ'
+    EXPORTING
+      progname             = lv_prog
+      dynnr                = lv_new
+    IMPORTING
+      header               = ls_dyhead
+    TABLES
+      containers           = lt_cont
+      fields_to_containers = lt_dyfld
+      flow_logic           = lt_flow
+      params               = lt_dypar
+    EXCEPTIONS
+      OTHERS               = 1.
+  IF sy-subrc <> 0.
+    cs_result-status = 'error'.
+    APPEND |Cannot read screen { lv_prog } { lv_new } of { lv_view }| TO cs_result-messages.
+    RETURN.
+  ENDIF.
+  DATA(lv_pfx) = |{ lv_view }-|.
+  LOOP AT lt_dyfld INTO DATA(ls_dyfld).
+    IF ls_dyfld-name CP |{ lv_pfx }*|.
+      INSERT CONV fieldname( substring( val = ls_dyfld-name off = strlen( lv_pfx ) ) ) INTO TABLE lt_scr.
+    ENDIF.
+  ENDLOOP.
+
+  " Probe the popups: run up to the next screen, until it is the list screen
+  DO 4 TIMES.
+    PERFORM bdc_build USING lv_view lv_prog lv_list lv_new lv_onestep lt_popups lt_vals 'NAV' lv_req
+                      CHANGING lt_bdc.
+    PERFORM bdc_run USING lt_bdc CHANGING lt_msg lv_p344 lv_d344 lv_err lv_saved.
+    IF lv_p344 = 'SAPLSPO1'.
+      APPEND CONV sydynnr( lv_d344 ) TO lt_popups.
+      CONTINUE.
+    ENDIF.
+    IF lv_p344 = lv_prog AND lv_d344 = lv_list.
+      EXIT.
+    ENDIF.
+    cs_result-status = 'error'.
+    APPEND |Batch input of { lv_view }: SM30 did not reach the list screen { lv_prog } { lv_list } | &&
+           |(stopped at { lv_p344 } { lv_d344 }){ COND string( WHEN lv_err IS NOT INITIAL THEN |: { lv_err }| ) }| TO cs_result-messages.
+    RETURN.
+  ENDDO.
+  IF lt_popups IS NOT INITIAL.
+    APPEND |Batch input: { lv_view } shows { lines( lt_popups ) } popup(s) on entry (SAPLSPO1 | &&
+           |{ concat_lines_of( table = lt_popups sep = ', ' ) }), answered with option 1| TO cs_result-messages.
+  ENDIF.
+
+  DATA(lv_total) = lines( <plan> ).
+  DATA(lo_sd) = CAST cl_abap_structdescr( cl_abap_typedescr=>describe_by_data( <entry> ) ).
+  LOOP AT <plan> ASSIGNING <row>.
+    lv_row = lv_row + 1.
+    CLEAR: <entry>, lt_vals.
+    MOVE-CORRESPONDING <row> TO <entry>.
+    LOOP AT lt_extras INTO DATA(ls_x) WHERE row = lv_row.
+      ASSIGN COMPONENT ls_x-field OF STRUCTURE <entry> TO <xfld>.
+      IF sy-subrc = 0.
+        <xfld> = ls_x-value.
+      ENDIF.
+    ENDLOOP.
+    " The entry as the user would type it
+    LOOP AT lo_sd->components INTO DATA(ls_comp).
+      CHECK ls_comp-name <> 'MANDT' AND ls_comp-name <> 'CLIENT'.
+      ASSIGN COMPONENT ls_comp-name OF STRUCTURE <entry> TO <fld>.
+      CHECK sy-subrc = 0 AND <fld> IS NOT INITIAL.
+      IF NOT line_exists( lt_scr[ table_line = ls_comp-name ] ).
+        cs_result-status = 'error'.
+        APPEND |Row { lv_row }: { ls_comp-name } is not on the entry screen { lv_prog } { lv_new }, | &&
+               |so batch input cannot set it. Nothing more written.| TO cs_result-messages.
+        PERFORM bdc_finish USING is_params lv_task lv_view lt_written lv_keys0 CHANGING cs_result.
+        RETURN.
+      ENDIF.
+      WRITE <fld> TO lv_out LEFT-JUSTIFIED.
+      APPEND VALUE #( name  = COND #( WHEN lv_onestep = abap_true THEN |{ lv_pfx }{ ls_comp-name }(01)|
+                                      ELSE |{ lv_pfx }{ ls_comp-name }| )
+                      value = lv_out ) TO lt_vals.
+    ENDLOOP.
+
+    " Check it with Enter: the screen checks run, nothing is saved
+    PERFORM mark_progress USING lv_view lv_row 'BDC' cs_result-rows_written lv_total.
+    PERFORM bdc_build USING lv_view lv_prog lv_list lv_new lv_onestep lt_popups lt_vals 'CHECK' lv_req
+                      CHANGING lt_bdc.
+    PERFORM bdc_run USING lt_bdc CHANGING lt_msg lv_p344 lv_d344 lv_err lv_saved.
+    IF lv_err IS NOT INITIAL OR NOT ( lv_p344 = lv_prog AND lv_d344 = lv_new ).
+      cs_result-status = 'error'.
+      lv_txt = COND #( WHEN lv_err IS NOT INITIAL THEN lv_err ELSE |the check stopped at { lv_p344 } { lv_d344 }| ).
+      APPEND |Row { lv_row } not accepted by { lv_view }: { lv_txt }. Nothing more written.| TO cs_result-messages.
+      PERFORM bdc_finish USING is_params lv_task lv_view lt_written lv_keys0 CHANGING cs_result.
+      RETURN.
+    ENDIF.
+
+    " Save, with the request
+    PERFORM bdc_build USING lv_view lv_prog lv_list lv_new lv_onestep lt_popups lt_vals 'SAVE' lv_req
+                      CHANGING lt_bdc.
+    PERFORM bdc_run USING lt_bdc CHANGING lt_msg lv_p344 lv_d344 lv_err lv_saved.
+    IF lv_saved = abap_false.
+      cs_result-status = 'error'.
+      lv_txt = COND #( WHEN lv_err IS NOT INITIAL THEN |: { lv_err }|
+                       ELSE | (no "Data was saved"; stopped at { lv_p344 } { lv_d344 })| ).
+      APPEND |Row { lv_row } not saved by { lv_view }{ lv_txt }. Nothing more written.| TO cs_result-messages.
+      PERFORM bdc_finish USING is_params lv_task lv_view lt_written lv_keys0 CHANGING cs_result.
+      RETURN.
+    ENDIF.
+    cs_result-rows_written = cs_result-rows_written + 1.
+    PERFORM keep_entry USING <entry> CHANGING lt_written.
+  ENDLOOP.
+
+  cs_result-status = 'ok'.
+  PERFORM bdc_finish USING is_params lv_task lv_view lt_written lv_keys0 CHANGING cs_result.
+ENDFORM.
+
+*&---------------------------------------------------------------------*
+*&  Record the saved entries on the request (SM30's own prompt may have been
+*&  skipped) and report the result with the E071K count.
+*&---------------------------------------------------------------------*
+FORM bdc_finish
+  USING    is_params  TYPE ty_params
+           iv_task    TYPE trkorr
+           iv_view    TYPE tabname
+           it_written TYPE ty_refs
+           iv_keys0   TYPE i
+  CHANGING cs_result  TYPE ty_result.
+  DATA: lv_count TYPE i,
+        lv_btab  TYPE e071k-objname,
+        lv_req   TYPE trkorr.
+  DATA(lv_status) = cs_result-status.
+  IF it_written IS INITIAL.
+    RETURN.
+  ENDIF.
+  lv_btab = to_upper( is_params-table_name ).
+  IF iv_task IS NOT INITIAL.
+    SELECT SINGLE strkorr FROM e070 WHERE trkorr = @iv_task INTO @lv_req.
+    IF lv_req IS INITIAL.
+      lv_req = iv_task.
+    ENDIF.
+    " SM30's save records the keys itself when its request prompt came; record
+    " them only when it did not (a second recording duplicates the E071K lines)
+    PERFORM bdc_key_count USING lv_req lv_btab CHANGING lv_count.
+    IF lv_count - iv_keys0 < lines( it_written ).
+      PERFORM record_headless USING is_params iv_task iv_view it_written CHANGING cs_result.
+      COMMIT WORK AND WAIT.
+      IF cs_result-status = 'error' AND lv_status <> 'error'.
+        RETURN.
+      ENDIF.
+      cs_result-status = lv_status.
+      PERFORM bdc_key_count USING lv_req lv_btab CHANGING lv_count.
+    ELSE.
+      APPEND |SM30 recorded the key(s) on { lv_req } itself| TO cs_result-messages.
+    ENDIF.
+    cs_result-e071k_count = lv_count.
+  ENDIF.
+  APPEND |Wrote { lines( it_written ) } row(s) via { iv_view } by batch input of SM30 → { lv_req } | &&
+         |({ lv_count } R3TR TABU { lv_btab } key(s) on the request)| TO cs_result-messages.
+ENDFORM.
+
+*&---------------------------------------------------------------------*
+*&  E071K TABU keys of a table on a request and its tasks.
+*&---------------------------------------------------------------------*
+FORM bdc_key_count
+  USING    iv_req   TYPE trkorr
+           iv_table TYPE any
+  CHANGING cv_count TYPE i.
+  DATA: lt_korr TYPE RANGE OF trkorr,
+        lv_btab TYPE e071k-objname.
+  lv_btab = to_upper( iv_table ).
+  APPEND VALUE #( sign = 'I' option = 'EQ' low = iv_req ) TO lt_korr.
+  SELECT trkorr FROM e070 WHERE strkorr = @iv_req INTO TABLE @DATA(lt_tasks).
+  LOOP AT lt_tasks INTO DATA(ls_task).
+    APPEND VALUE #( sign = 'I' option = 'EQ' low = ls_task-trkorr ) TO lt_korr.
+  ENDLOOP.
+  SELECT COUNT(*) INTO @cv_count FROM e071k
+    WHERE trkorr IN @lt_korr AND pgmid = 'R3TR' AND object = 'TABU' AND objname = @lv_btab.
+ENDFORM.
+
+*&---------------------------------------------------------------------*
+*&  The SM30 batch-input data for one step:
+*&    NAV   start screen and the known popups (the run stops at the next screen)
+*&    CHECK … New Entries, the fields, Enter
+*&    SAVE  … New Entries, the fields, Save, the request prompt
+*&---------------------------------------------------------------------*
+FORM bdc_build
+  USING    iv_view    TYPE tabname
+           iv_prog    TYPE progname
+           iv_list    TYPE sydynnr
+           iv_new     TYPE sydynnr
+           iv_onestep TYPE abap_bool
+           it_popups  TYPE STANDARD TABLE
+           it_vals    TYPE STANDARD TABLE
+           iv_mode    TYPE any
+           iv_req     TYPE trkorr
+  CHANGING ct_bdc     TYPE STANDARD TABLE.
+  DATA ls_bdc TYPE bdcdata.
+  FIELD-SYMBOLS: <p> TYPE any,
+                 <v> TYPE any,
+                 <n> TYPE any,
+                 <w> TYPE any.
+  CLEAR ct_bdc.
+  DEFINE bdc_dyn.
+    CLEAR ls_bdc. ls_bdc-program = &1. ls_bdc-dynpro = &2. ls_bdc-dynbegin = 'X'. APPEND ls_bdc TO ct_bdc.
+  END-OF-DEFINITION.
+  DEFINE bdc_fld.
+    CLEAR ls_bdc. ls_bdc-fnam = &1. ls_bdc-fval = &2. APPEND ls_bdc TO ct_bdc.
+  END-OF-DEFINITION.
+
+  bdc_dyn 'SAPMSVMA' '0100'.
+  bdc_fld 'BDC_OKCODE' '=UPD'.
+  bdc_fld 'VIEWNAME' iv_view.
+  bdc_fld 'VIMDYNFLDS-LTD_DTA_NO' 'X'.
+  LOOP AT it_popups ASSIGNING <p>.
+    bdc_dyn 'SAPLSPO1' <p>.
+    bdc_fld 'BDC_OKCODE' '=OPT1'.
+  ENDLOOP.
+  CHECK iv_mode <> 'NAV'.
+  bdc_dyn iv_prog iv_list.
+  bdc_fld 'BDC_OKCODE' '=NEWL'.
+  bdc_dyn iv_prog iv_new.
+  LOOP AT it_vals ASSIGNING <v>.
+    ASSIGN COMPONENT 'NAME' OF STRUCTURE <v> TO <n>.
+    ASSIGN COMPONENT 'VALUE' OF STRUCTURE <v> TO <w>.
+    bdc_fld <n> <w>.
+  ENDLOOP.
+  IF iv_mode = 'CHECK'.
+    bdc_fld 'BDC_OKCODE' '/00'.
+    RETURN.
+  ENDIF.
+  bdc_fld 'BDC_OKCODE' '=SAVE'.
+  bdc_dyn 'SAPLSTRD' '0300'.
+  bdc_fld 'KO008-TRKORR' iv_req.
+  bdc_fld 'BDC_OKCODE' '=LOCK'.
+ENDFORM.
+
+*&---------------------------------------------------------------------*
+*&  Run SM30 with the batch-input data. Returns the screen named by the last
+*&  00 344 ("no batch-input data for screen": where the data ran out), the
+*&  first error message, and whether SV 018 "Data was saved" came.
+*&---------------------------------------------------------------------*
+FORM bdc_run
+  USING    it_bdc   TYPE STANDARD TABLE
+  CHANGING ct_msg   TYPE STANDARD TABLE
+           cv_p344  TYPE string
+           cv_d344  TYPE string
+           cv_err   TYPE string
+           cv_saved TYPE abap_bool.
+  DATA: ls_opt TYPE ctu_params,
+        ls_msg TYPE bdcmsgcoll,
+        lv_txt TYPE string.
+  CLEAR: ct_msg, cv_p344, cv_d344, cv_err, cv_saved.
+  ls_opt-dismode  = 'N'.
+  ls_opt-updmode  = 'S'.
+  ls_opt-defsize  = 'X'.
+  ls_opt-racommit = ' '.
+  CALL TRANSACTION 'SM30' WITH AUTHORITY-CHECK USING it_bdc OPTIONS FROM ls_opt MESSAGES INTO ct_msg.
+  LOOP AT ct_msg INTO ls_msg.
+    IF ls_msg-msgid = '00' AND ls_msg-msgnr = '344'.
+      cv_p344 = ls_msg-msgv1.
+      cv_d344 = ls_msg-msgv2.
+      CONTINUE.
+    ENDIF.
+    IF ls_msg-msgid = 'SV' AND ls_msg-msgnr = '018'.
+      cv_saved = abap_true.
+    ENDIF.
+    IF ( ls_msg-msgtyp = 'E' OR ls_msg-msgtyp = 'A' ) AND cv_err IS INITIAL.
+      MESSAGE ID ls_msg-msgid TYPE 'I' NUMBER ls_msg-msgnr
+        WITH ls_msg-msgv1 ls_msg-msgv2 ls_msg-msgv3 ls_msg-msgv4 INTO lv_txt.
+      cv_err = |{ ls_msg-msgid } { ls_msg-msgnr }: { lv_txt }|.
+    ENDIF.
+  ENDLOOP.
 ENDFORM.
 
 *&---------------------------------------------------------------------*

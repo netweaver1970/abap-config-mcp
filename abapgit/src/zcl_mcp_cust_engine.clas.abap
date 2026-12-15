@@ -102,7 +102,7 @@ CLASS zcl_mcp_cust_engine DEFINITION
 
   PUBLIC SECTION.
     INTERFACES if_http_extension.
-    CONSTANTS c_version TYPE string VALUE '0.13.1'.
+    CONSTANTS c_version TYPE string VALUE '0.14.0'.
 
   PRIVATE SECTION.
     TYPES: ty_tabkey_tt TYPE STANDARD TABLE OF trobj_name WITH DEFAULT KEY.
@@ -148,6 +148,7 @@ CLASS zcl_mcp_cust_engine DEFINITION
              tables_json      TYPE string,     " retest_scope: JSON array of the copier's table names (counted after the rest of customizing)
              only             TYPE string,     " retest_scope: 'customizing' | 'application' | '' (all)
              budget_ms        TYPE i,          " retest_scope: stop starting counts after this many ms (default 25000, max 120000)
+             batch_input      TYPE abap_bool,  " write/create: a view whose events need a dialog is written by batch input of SM30 (new entries)
            END OF ty_request.
 
     " Field override for handle_write: applied to each planned row after the
@@ -645,8 +646,10 @@ CLASS zcl_mcp_cust_engine DEFINITION
                 ev_blocking TYPE abap_bool.
 
     METHODS add_view_risks
-      IMPORTING iv_view     TYPE csequence
-      CHANGING  ct_messages TYPE stringtab.
+      IMPORTING iv_view        TYPE csequence
+                iv_batch_input TYPE abap_bool DEFAULT abap_false
+                iv_delete      TYPE abap_bool DEFAULT abap_false
+      CHANGING  ct_messages    TYPE stringtab.
 
     "! Age out finished/aborted run artifacts (INDX ZJ/ZR/ZP) whose job handle is
     "! older than the retention window — results stay re-readable for a while
@@ -3031,7 +3034,7 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
         APPEND |DRY RUN — { rs_resp-rows_planned } row(s) planned|
           TO rs_resp-messages.
       ENDIF.
-      add_view_risks( EXPORTING iv_view = is_req-view_name CHANGING ct_messages = rs_resp-messages ).
+      add_view_risks( EXPORTING iv_view = is_req-view_name iv_delete = abap_true CHANGING ct_messages = rs_resp-messages ).
       /ui2/cl_json=>serialize(
         EXPORTING data        = <plan>
                   pretty_name = /ui2/cl_json=>pretty_mode-none
@@ -3164,18 +3167,21 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
       view_event_risks( EXPORTING iv_view     = is_req-view_name
                         IMPORTING et_findings = DATA(lt_vrisk)
                                   ev_blocking = DATA(lv_vblock) ).
-      IF lv_vblock = abap_true.
+      IF lv_vblock = abap_true AND ( is_req-batch_input = abap_false OR to_upper( is_req-action ) = 'DEL' ).
         cs_resp-status = 'error'.
         APPEND LINES OF lt_vrisk TO cs_resp-messages.
         APPEND |Not written, and no request created: the engine cannot run { is_req-view_name } headlessly. | &&
-               |Maintain these rows in SM30, or by batch input of its maintenance transaction.| TO cs_resp-messages.
+               |Set batch input to write new entries by batch input of SM30, or maintain these rows in SM30.| TO cs_resp-messages.
         RETURN.
       ENDIF.
+      " spec 004: SM30 by batch input in the writer job (op 'BDC')
+      DATA(lv_bdc) = lv_vblock.
     ENDIF.
 
     IF lv_do_record = abap_true.
       " ── Batch-job path: job handles ENQUEUE/TR_OBJECTS_INSERT/MODIFY/COMMIT ──
       DATA(ls_wreq) = is_req.
+      ls_wreq-batch_input = lv_bdc.
       DATA: lv_utask    TYPE trkorr,
             lv_ureq     TYPE trkorr,
             lv_tcreated TYPE abap_bool,
@@ -3433,7 +3439,7 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
     IF is_req-commit = abap_false.
       rs_resp-status = 'ok'.
       APPEND |DRY RUN — { rs_resp-rows_planned } row(s) planned| TO rs_resp-messages.
-      add_view_risks( EXPORTING iv_view = is_req-view_name CHANGING ct_messages = rs_resp-messages ).
+      add_view_risks( EXPORTING iv_view = is_req-view_name iv_batch_input = is_req-batch_input CHANGING ct_messages = rs_resp-messages ).
       /ui2/cl_json=>serialize(
         EXPORTING data        = <plan>
                   pretty_name = /ui2/cl_json=>pretty_mode-none
@@ -3765,7 +3771,7 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
       rs_resp-status = 'ok'.
       APPEND |DRY RUN — { rs_resp-rows_planned } row(s) would be deleted via { is_req-view_name }|
         TO rs_resp-messages.
-      add_view_risks( EXPORTING iv_view = is_req-view_name CHANGING ct_messages = rs_resp-messages ).
+      add_view_risks( EXPORTING iv_view = is_req-view_name iv_batch_input = is_req-batch_input CHANGING ct_messages = rs_resp-messages ).
       /ui2/cl_json=>serialize(
         EXPORTING data        = <plan>
                   pretty_name = /ui2/cl_json=>pretty_mode-none
@@ -4237,8 +4243,13 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
                       IMPORTING et_findings = DATA(lt_f)
                                 ev_blocking = DATA(lv_block) ).
     APPEND LINES OF lt_f TO ct_messages.
-    IF lv_block = abap_true.
-      APPEND |A commit would be refused: { iv_view } cannot be written headlessly. Maintain these rows in SM30, or by batch input of its maintenance transaction.| TO ct_messages.
+    IF lv_block = abap_true AND iv_batch_input = abap_true AND iv_delete = abap_false.
+      APPEND |A commit writes the new entries by batch input of SM30: each popup answered with option 1, each entry checked with Enter before Save. | &&
+             |New entries only; a key that exists stops the run.| TO ct_messages.
+    ELSEIF lv_block = abap_true.
+      APPEND |A commit would be refused: { iv_view } cannot be written headlessly. | &&
+             |{ COND string( WHEN iv_delete = abap_true THEN `Delete these rows in SM30.`
+                             ELSE `Set batch input to write new entries through SM30, or maintain them in SM30.` ) }| TO ct_messages.
     ENDIF.
   ENDMETHOD.
 
@@ -5028,7 +5039,7 @@ CLASS zcl_mcp_cust_engine IMPLEMENTATION.
                 pretty_name = /ui2/cl_json=>pretty_mode-none
       RECEIVING r_json      = ls_params-tabkeys_json ).
     ls_params-extras_json = is_req-extras_json.
-    ls_params-op               = ''.   " write path (≠ 'ORGCOPY')
+    ls_params-op               = COND #( WHEN is_req-batch_input = abap_true THEN `BDC` ELSE `` ).   " '' = view runtime, 'BDC' = SM30 batch input (spec 004)
     ls_params-table_name       = is_req-table.
     ls_params-view_name        = is_req-view_name.
     ls_params-transport_object = is_req-transport_object.

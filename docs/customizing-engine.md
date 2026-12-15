@@ -269,13 +269,21 @@ DRY RUN by default; `commit: true` to apply.
   / `LEAVE TO TRANSACTION` in one event makes the view not headless-safe: the dry
   run says so, and a commit is refused before any request is created (V_TCURF,
   event 19 `WARNING_TO_PREVENT_CHANGES`). A popup alone is reported as a warning.
-  Maintain such views in SM30, or by batch input of the maintenance transaction.
+  With `batchInput: true` (engine 0.14.0, spec 004) the commit writes **new
+  entries** by batch input of SM30 instead: the writer job finds the popups
+  (each answered with option 1), checks every entry with Enter, then saves it
+  with the request. Values go in in user format (WRITE, so conversion exits such
+  as INVDT on GDATU apply), success is SV 018, and the keys are recorded once.
+  Updates and deletes of such views stay refused. A field with a value that is not
+  on the entry screen stops the run. Proven on S4 with V_TCURF; two-step views
+  (list + detail screen) are supported in code but not yet tested live.
 - **Fields the screen derives.** Some maintenance screens compute a view field from
   screen-only fields in their PAI. Example: V_T052 (OBB8) sets `ZDART` from four
   checkboxes (`R052-X*`, module `DATUMSART_PRUEFEN`). A headless write cannot set
   those, so the value passed is replaced, and SAP still reports success. The
   configuration record's re-read ([governance.md](governance.md)) reports such a row
-  as `differs`. Batch input of the transaction (spec 004) fills the checkboxes.
+  as `differs`. Batch input (spec 004) cannot fill them either: it fills the
+  view's own fields only.
 - **Delete** requires a maintenance view (it runs through the SM30 view runtime).
   In a recording client it needs a Customizing request; in a non-recording client
   it deletes through the view without one.

@@ -58,6 +58,7 @@ export interface EngineRequest {
   commit?: string             // "X" | ""
   max_rows?: number
   record_transport?: string   // "" = default (true for C/G/E); "false" = skip recording
+  batch_input?: string        // "X": a view whose events need a dialog is written by batch input of SM30 (spec 004)
   view_name?: string          // maintenance object (resolved MCP-side): view (VDAT/CDAT member) or table (TABU)
   transport_object?: string   // "VDAT" | "TABU" | "CDAT" — what the headless write records on the transport
   cluster_name?: string       // view cluster (VCLSTRUC) when transport_object = "CDAT"; data still writes through view_name
@@ -1071,6 +1072,7 @@ export async function handleCustomizingApply(args: {
   targetKey: string
   action?: "copy" | "delete"
   values?: Record<string, string>
+  batchInput?: boolean
   transport?: string
   onlyMissing?: boolean
   commit?: boolean
@@ -1155,6 +1157,7 @@ export async function handleCustomizingApply(args: {
     only_missing: args.onlyMissing === false ? "" : "X",   // default true (copy only)
     commit: commit ? "X" : "",
     record_transport: args.recordTransport === false ? "" : "X",
+    ...(args.batchInput ? { batch_input: "X" } : {}),
     create_transport: args.createTransport === true ? "X" : "",
     view_name: maintObject,
     transport_object: transportObject,
@@ -1269,6 +1272,7 @@ export async function handleCustomizingApply(args: {
 export async function handleCustomizingCreate(args: {
   table: string
   rows: Record<string, string>[]
+  batchInput?: boolean
   transport?: string
   onlyMissing?: boolean
   commit?: boolean
@@ -1356,6 +1360,7 @@ export async function handleCustomizingCreate(args: {
     only_missing: args.onlyMissing === false ? "" : "X",   // default true (idempotent create)
     commit: commit ? "X" : "",
     record_transport: args.recordTransport === false ? "" : "X",
+    ...(args.batchInput ? { batch_input: "X" } : {}),
     create_transport: args.createTransport === true ? "X" : "",
     view_name: maintObject,
     transport_object: transportObject,
@@ -1794,6 +1799,7 @@ export function registerCustomizingEngineTools(server: McpServer): void {
         onlyMissing:      z.boolean().optional().describe("Only write rows absent from target (default: true)"),
         commit:           z.boolean().optional().describe("Actually write (default: false = dry run)"),
         recordTransport:  z.boolean().optional().describe("Record the write on a transport request (default: true for C/G/E). Set false for sandbox/test-data writes that should not be transported — transport must be omitted when false."),
+        batchInput:       z.boolean().optional().describe("For a maintenance view whose events need a dialog (a popup that ends the program unanswered, e.g. V_TCURF): write NEW entries by batch input of SM30 instead of being refused. Each popup is answered with option 1 and each entry is checked with Enter before Save. The dry run says whether the view needs it."),
         createTransport:  z.boolean().optional().describe("Create a NEW Customizing request at commit (only when you mean it; existing requests are preferred). Combine with transportText to name it."),
         transportText:    z.string().optional().describe("Short description for the engine-created Customizing request (only used with createTransport: true). Omit to use an auto-generated text."),
         showAllTransports: z.boolean().optional().describe("When prompting for a transport, list ALL users' open requests instead of only your own (default: false = your own)."),
@@ -1831,6 +1837,7 @@ export function registerCustomizingEngineTools(server: McpServer): void {
         onlyMissing:      z.boolean().optional().describe("Only create rows whose key is absent (default: true = idempotent). false also updates existing rows."),
         commit:           z.boolean().optional().describe("Actually write (default: false = dry run returning the planned rows)"),
         recordTransport:  z.boolean().optional().describe("Record the write on a transport (default: true for C/G/E). Set false for a direct, untransported sandbox write — transport must be omitted then."),
+        batchInput:       z.boolean().optional().describe("For a maintenance view whose events need a dialog (a popup that ends the program unanswered, e.g. V_TCURF): write NEW entries by batch input of SM30 instead of being refused. Each popup is answered with option 1 and each entry is checked with Enter before Save. The dry run says whether the view needs it."),
         recordTableKeys:  z.boolean().optional().describe("For a table with no maintenance view (e.g. T006/T006A, normally CUNI): write it directly and record the row keys as R3TR TABU on the transport. Skips the dedicated transaction's checks — supply complete rows."),
         createTransport:  z.boolean().optional().describe("Create a NEW Customizing request at commit (only when you mean it; existing requests are preferred). Combine with transportText to name it."),
         transportText:    z.string().optional().describe("Short description for the engine-created Customizing request (only used with createTransport: true)."),

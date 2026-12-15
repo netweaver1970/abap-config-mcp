@@ -106,6 +106,10 @@ program in SAP → `abap_debug(action: "stack")` / `abap_debug(action: "variable
    changed, dry-run again and ask for a new approval. When a commit returns "📝 Configuration
    record" with `differs`, tell the user which field did not land: SAP accepted the row, but the
    value is not what was planned. `customizing(action: "records")` lists past records.
+   **Views that need a dialog:** when the dry run says a commit would be refused because the view
+   shows a popup and ends the program (V_TCURF), tell the user, and offer `batchInput: true`: new
+   entries are then written by batch input of SM30 (popups answered with option 1). Updates and
+   deletes of such views stay manual (SM30).
 5. The engine must be installed in the box: `admin(action: "engine_ping")` checks version
    and client capabilities. If it is missing or stale: in governed mode tell the user to
    install or pull it with abapGit (or transport it); in legacy-adt mode ask before

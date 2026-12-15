@@ -152,8 +152,7 @@ outside the view, so a headless write through the view runtime cannot set them, 
 replaced.
 
 Without the re-read, this would have looked like a clean success. Fields like this need the
-maintenance transaction itself; [spec 004](specs/004-view-batch-input-fallback.md)'s batch input can fill
-the checkboxes.
+maintenance transaction itself; set them in OBB8.
 
 ## Limits
 
