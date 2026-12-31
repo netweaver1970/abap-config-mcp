@@ -67,7 +67,26 @@ export async function handleVersionHistory(args: { url: string; connectionId?: s
   }
 }
 
-export async function handleAnalyzeDump(args: { query?: string; connectionId?: string }) {
+const decode = (s: string) => s
+  .replace(/<br\s*\/?>/gi, " ").replace(/<[^>]+>/g, "")
+  .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&")
+  .replace(/\s+/g, " ").trim()
+
+/**
+ * ADT's dump feed puts the whole dump (HTML, several KB each) in the entry text. Keep only the
+ * header fields: short text, runtime error, program, time, user, client.
+ */
+export function dumpHeader(html: string): Record<string, string> {
+  const h: Record<string, string> = {}
+  for (const m of html.matchAll(/<b>([^<]+?)(?:&nbsp;|\s)*<\/b><\/td>\s*<td[^>]*>([\s\S]*?)<\/td>/gi)) h[decode(m[1])] = decode(m[2])
+  if (!h["Short Text"]) {
+    const plain = decode(html.replace(/<a [^>]*showInRuntimeViewerLink[\s\S]*?<\/a>/i, ""))
+    h["Short Text"] = plain.length > 160 ? `${plain.slice(0, 157)}…` : plain
+  }
+  return h
+}
+
+export async function handleAnalyzeDump(args: { query?: string; limit?: number; connectionId?: string }) {
   const client = await ensureConnected(args.connectionId)
   const feed = await client.dumps(args.query)
   const dumps = feed.dumps ?? []
@@ -76,14 +95,28 @@ export async function handleAnalyzeDump(args: { query?: string; connectionId?: s
     return { content: [{ type: "text" as const, text: "No runtime dumps found." }] }
   }
 
-  const lines = dumps.map(d => {
-    const category = d.categories?.[0]?.term ?? d.type
-    return `• [${category}] ${d.text}\n    id: ${d.id}${d.author ? ` | user: ${d.author}` : ""}`
+  const limit = Math.max(1, Math.min(args.limit ?? 20, 200))
+  const rows = dumps.map(d => {
+    const h = dumpHeader(d.text ?? "")
+    return { d, h, error: h["Runtime Error"] || d.categories?.[0]?.term || d.type || "?" }
   })
+  // dump ids start with the time (…/dumps/20261230230105host…): newest first.
+  const stamp = (id: string) => /\/dumps\/(\d{14})/.exec(id)?.[1] ?? ""
+  rows.sort((a, b) => stamp(b.d.id).localeCompare(stamp(a.d.id)))
+  const byError = new Map<string, number>()
+  for (const r of rows) byError.set(r.error, (byError.get(r.error) ?? 0) + 1)
+
+  const lines = rows.slice(0, limit).map(({ d, h, error }) => {
+    const who = [h["User"] || d.author, h["Client"] && `client ${h["Client"]}`].filter(Boolean).join(", ")
+    const head = [h["Date/Time"]?.replace(/\s*\(System\)$/, ""), error, h["Program"] && `in ${h["Program"]}`].filter(Boolean).join(" ")
+    return `• ${head}${who ? ` (${who})` : ""}\n    ${h["Short Text"] ?? ""}\n    id: ${d.id}`
+  })
+  const summary = [...byError].sort((a, b) => b[1] - a[1]).map(([e, n]) => `${e} ${n}`).join(", ")
+  const more = rows.length > limit ? `\n\n${rows.length - limit} more not shown; pass limit (up to 200) or a query to see others.` : ""
   return {
     content: [{
       type: "text" as const,
-      text: `Runtime dumps (${dumps.length}):\n\n${lines.join("\n")}`
+      text: `Runtime dumps: ${rows.length}${rows.length > limit ? `, newest ${limit} shown` : ""}\nBy error: ${summary}\n\n${lines.join("\n")}${more}`
     }]
   }
 }
@@ -146,9 +179,10 @@ export function registerAnalysisTools(server: McpServer): void {
     "analyze_dump",
     {
       title: "Analyze Runtime Dump",
-      description: "List ABAP runtime dumps (the short dumps shown in ST22) from the SAP system: category, short text, dump id and user. Lists them only; it does not return the dump text or stack. Use it to find a failing run after abap_run_class or run_unit_tests, then open the dump in ST22. Read-only; the optional query narrows the feed.",
+      description: "List ABAP runtime dumps (the short dumps shown in ST22) from the SAP system: time, runtime error, program, user, short text and dump id, newest first, with a count per error. Lists them only; it does not return the dump text or stack. Use it to find a failing run after abap_run_class or run_unit_tests, then open the dump in ST22. Read-only; the optional query narrows the feed.",
       inputSchema: {
         query: z.string().optional().describe("Free-text filter passed to the ADT dump feed; omit to list the dumps ADT returns by default"),
+        limit: z.number().int().min(1).max(200).optional().describe("How many dumps to list (default 20, at most 200); the count per error always covers all of them"),
         connectionId: z.string().optional().describe("SAP system connection ID")
       }
     },
