@@ -1,0 +1,43 @@
+{
+  "name": "abap-config",
+  "version": "2.6.0",
+  "description": "SAP ABAP development and SPRO/IMG customizing from Claude Code: the abap-config-mcp server (stdio, 13 grouped tools), the sap-abap skill, /abap-config:systems to add SAP systems (host + instance + client; passwords in the OS keychain) or migrate an older setup, and /abap-config:setup to check everything.",
+  "author": {
+    "name": "Geert Steyaert"
+  },
+  "repository": "https://github.com/netweaver1970/abap-config-mcp",
+  "license": "MIT",
+  "keywords": [
+    "sap",
+    "abap",
+    "adt",
+    "customizing",
+    "spro",
+    "mcp"
+  ],
+  "userConfig": {
+    "config_file": {
+      "type": "file",
+      "title": "connections.json (optional, another file)",
+      "description": "Leave empty to use ~/.abap-mcp/connections.json, where /abap-config:systems keeps your SAP systems."
+    },
+    "mode": {
+      "type": "string",
+      "title": "Mode",
+      "description": "governed: no ADT calls, everything through the engine in SAP (installed with abapGit). legacy-adt: everything over ADT as well, including writing code and installing the engine from Claude.",
+      "options": [
+        "governed",
+        "legacy-adt"
+      ],
+      "default": "governed"
+    },
+    "max_tier": {
+      "type": "number",
+      "title": "Max risk tier",
+      "description": "0 = read-only (use for Production), 1 = + governed customizing writes, 2 = everything (Development)",
+      "default": 2,
+      "min": 0,
+      "max": 2
+    }
+  }
+}

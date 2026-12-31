@@ -1,0 +1,7 @@
+#!/bin/sh
+# abap-config: the plugin's command for the SAP systems (on the PATH of Claude's Bash tool).
+#   abap-config systems list | add | password | test | default | remove | migrate
+# Without arguments: the list of systems.
+d=$(cd "$(dirname "$0")/.." && pwd -P)
+[ $# -eq 0 ] && set -- systems list
+exec node "$d/server/dist/stdio.js" "$@"
