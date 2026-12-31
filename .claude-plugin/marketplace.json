@@ -1,0 +1,12 @@
+{
+  "name": "abap-config",
+  "owner": { "name": "Geert Steyaert" },
+  "metadata": { "description": "SAP ABAP & customizing tools for Claude Code" },
+  "plugins": [
+    {
+      "name": "abap-config",
+      "source": { "source": "github", "repo": "netweaver1970/abap-config-mcp", "ref": "claude-plugin" },
+      "description": "SAP ABAP development and SPRO/IMG customizing (abap-config-mcp server, sap-abap skill, /abap-config:setup)."
+    }
+  ]
+}

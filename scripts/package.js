@@ -89,6 +89,10 @@ async function main() {
   copy(rel("packaging/plugin/.mcp.json"), path.join(plugin, ".mcp.json"))
   copy(server, path.join(plugin, "server"))
   copy(skill, path.join(plugin, "skills/sap-abap"))
+  copy(rel("packaging/plugin/skills/setup"), path.join(plugin, "skills/setup"))     // /abap-config:setup
+  copy(rel("packaging/plugin/skills/systems"), path.join(plugin, "skills/systems")) // /abap-config:systems
+  copy(rel("packaging/plugin/bin"), path.join(plugin, "bin"))                       // `abap-config systems …` on Claude's Bash PATH
+  copy(rel("packaging/plugin/hooks"), path.join(plugin, "hooks"))                 // SessionStart check: silent when ready
   for (const f of ["LICENSE", "NOTICE"]) copy(rel(f), path.join(plugin, f))
   copy(rel("packaging/INSTALL.md"), path.join(market, "README.md"))
 

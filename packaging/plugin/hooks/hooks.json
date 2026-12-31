@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/session-start.js\" || { echo \"abap-config: the SAP tools need Node.js 18 or later on the PATH. Install it from https://nodejs.org, then restart Claude Code.\" >&2; exit 2; }",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

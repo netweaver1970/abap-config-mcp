@@ -5,39 +5,21 @@ Claude Desktop install form) — never in the chat.
 
 ## Claude Code plugin
 
-Create `~/.abap-mcp/connections.json`:
+Systems are managed with the plugin's `abap-config systems …` command (see its `systems` skill,
+`/abap-config:systems`): `add <ID> --host H --instance NN --client CCC --user U` (or `--url` for a web
+dispatcher), `list`, `test`, `password`, `default`, `remove`, and `migrate` for an older
+`connections.json` with plain-text passwords. Passwords are asked in a system dialog and kept in the OS
+credential store; never ask for one in the chat. After a change: `/reload-plugins`, then `/abap-config:setup`.
 
-```json
-{
-  "connections": [
-    {
-      "id": "DEV",
-      "url": "https://your-sap-host:44300",
-      "username": "DEVELOPER",
-      "password": "…",
-      "client": "100",
-      "language": "EN",
-      "allowSelfSigned": true
-    }
-  ]
-}
-```
-
-- `id` is the `connectionId` you pass to tools; list several systems to work across them.
-- `allowSelfSigned: true` for dev boxes with self-signed TLS certificates.
-- Then restart Claude Code (or run `/mcp` and reconnect the `abap` server).
-- Optional environment variables, set before starting Claude Code:
-  - `ABAP_MCP_CONFIG=/path/to/connections.json` — use a different file.
-  - `ABAP_MCP_MAX_TIER=0` — read-only tool surface (1 = + governed customizing).
-  - `ABAP_MCP_MODE=legacy-adt` — work over ADT as well (writing and testing code,
-    installing the engine from here). The default, `governed`, makes no ADT calls.
-- Requires Node.js 18+ on the `PATH` (`node --version`).
+- In a terminal the same commands are `npx -y abap-config-mcp systems …`.
+- Requires Node.js 18+ on the `PATH` (`node --version`). The session-start check says so when it is missing.
 
 ## Claude Desktop extension (.mcpb)
 
 Settings → Extensions → SAP ABAP & Customizing → Configure. Either fill in one system
-(URL, client, user, password) or point **connections.json** at a file with several
-systems (the file wins when both are set). **Mode** is `governed` (default) or
+(URL, client, user, password) or point **connections.json** at `~/.abap-mcp/connections.json`
+(several systems, made with `npx -y abap-config-mcp systems add …`; their passwords come from the OS
+keychain). The file wins when both are set. **Mode** is `governed` (default) or
 `legacy-adt`. Lower **Max risk tier** to `0` for a read-only setup.
 
 ## SAP side
