@@ -98,8 +98,31 @@ describe("analyze_dump", () => {
     const text = result.content[0].text
     expect(text).toContain("DUMP001")
     expect(text).toContain("Short dump title")
-    expect(text).toContain("[Basis]")
-    expect(text).toContain("user: BTCH")
+    expect(text).toContain("• Basis (BTCH)")   // plain-text entries: category and author
+  })
+
+  it("keeps only the header of ADT's HTML dump text, newest first, with a limit", async () => {
+    const html = (err: string, prog: string, when: string) =>
+      `<p><a class="showInRuntimeViewerLink" href="adt://X">Show in Runtime Error Viewer</a></p><h4>Contents</h4>` +
+      `<table cellspacing="3"><tr><td><b>Short Text&nbsp;</b></td><td nowrap> Error when inserting &amp; changing a row </td></tr>` +
+      `<tr><td><b>Runtime Error&nbsp;</b></td><td nowrap> ${err} </td></tr><tr><td><b>Program&nbsp;</b></td><td nowrap> ${prog} </td></tr>` +
+      `<tr><td><b>Date/Time&nbsp;</b></td><td nowrap> ${when} (System) </td></tr><tr><td><b>User&nbsp;</b></td><td nowrap> GEERT </td></tr>` +
+      `<tr><td><b>Client&nbsp;</b></td><td nowrap> 250 </td></tr></table><h4>What happened?</h4>${"x".repeat(5000)}`
+    mockClient.dumps.mockResolvedValue({ dumps: [
+      { id: "/sap/bc/adt/vit/runtime/dumps/20261229100000host", text: html("TIME_OUT", "ZOLD", "29.12.2026 10:00:00"), type: "", categories: [] },
+      { id: "/sap/bc/adt/vit/runtime/dumps/20261230230105host", text: html("ITAB_ILLEGAL_SORT_ORDER", "%_T00VTJ", "30.12.2026 23:01:05"), type: "", categories: [] },
+      { id: "/sap/bc/adt/vit/runtime/dumps/20261230120000host", text: html("TIME_OUT", "ZMID", "30.12.2026 12:00:00"), type: "", categories: [] },
+    ] })
+    const text = (await handleAnalyzeDump({ limit: 2 })).content[0].text
+    expect(text).toContain("Runtime dumps: 3, newest 2 shown")
+    expect(text).toContain("By error: TIME_OUT 2, ITAB_ILLEGAL_SORT_ORDER 1")
+    expect(text).toContain("• 30.12.2026 23:01:05 ITAB_ILLEGAL_SORT_ORDER in %_T00VTJ (GEERT, client 250)")
+    expect(text).toContain("Error when inserting & changing a row")
+    expect(text.indexOf("%_T00VTJ")).toBeLessThan(text.indexOf("ZMID"))
+    expect(text).not.toContain("ZOLD")
+    expect(text).toContain("1 more not shown")
+    expect(text).not.toMatch(/<|xxxx/)
+    expect(text.length).toBeLessThan(900)
   })
 
   it("returns no-dumps message when list is empty", async () => {
