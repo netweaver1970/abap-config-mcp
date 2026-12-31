@@ -162,6 +162,23 @@ This step is the first one. Create `connections.json` in the directory you start
 }
 ```
 
+**Easier, and without passwords in the file:** let the server write it.
+
+```bash
+npx -y abap-config-mcp systems add DEV --host your-sap-host --instance 01 --client 100 --user DEVELOPER
+npx -y abap-config-mcp systems add QAS --host sapqas01 --instance 00 --client 200 --user DEVELOPER
+npx -y abap-config-mcp systems list
+```
+
+`add` takes the application server host and instance (system number), finds HTTPS (port 443NN) or
+HTTP (80NN), asks for the password hidden, tests the logon, and saves the system to
+`~/.abap-mcp/connections.json` as `"host"`, `"instance"`, `"https"` and `"credential": "os"`. The password goes
+to the OS credential store (macOS Keychain, Windows Credential Manager, Linux Secret Service). Use
+`--url` instead of `--host`/`--instance` for a system behind a web dispatcher or proxy on another box,
+and `--port` for a non-standard ICM port. Also: `test [ID]`, `password ID`, `default ID`, `remove ID`.
+`systems migrate` moves an existing file to this form (a dry run first; `--apply` to do it; old files are
+backed up). `SAP_PASSWORD_<ID>` in the environment overrides any stored password, for containers and CI.
+
 A call that names no `connectionId` goes to the first connection listed. To pick another, add `"defaultConnection": "<id>"` at the top level (or set `ABAP_MCP_DEFAULT_CONNECTION`); `connected_systems` shows which one it is.
 
 > `connections.json` is gitignored and never committed — it holds SAP passwords and the shared secret. See `config/connections.example.json` for reference.

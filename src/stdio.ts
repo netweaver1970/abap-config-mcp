@@ -9,6 +9,8 @@ import "./stdioGuard"
 import { randomUUID } from "crypto"
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { loadConfig } from "./config"
+import { runSystems, stdSystemsIo } from "./systems/cli"
+import { runCli, CLI_COMMANDS } from "./cli"
 import { serverMode } from "./mode"
 import { createMcpServer } from "./server"
 import { log, ensureConnected, listConnections, startKeepAlive, stopKeepAlive, closeSessionConnections } from "./connections"
@@ -74,7 +76,13 @@ async function start(): Promise<void> {
   process.on("SIGTERM", () => shutdown("SIGTERM"))
 }
 
-start().catch(err => {
+// `… systems …` and `… approve|approvals|reject|audit`: the same commands as the HTTP entry
+// (index.ts), so the plugin's `abap-config` command and `npx abap-config-mcp` both have them.
+if (process.argv[2] === "systems") {
+  runSystems(process.argv.slice(3), stdSystemsIo()).then(code => process.exit(code), err => { console.error(err.message ?? err); process.exit(1) })
+} else if (CLI_COMMANDS.has(process.argv[2] ?? "")) {
+  runCli(process.argv.slice(2)).then(code => process.exit(code), err => { console.error(err); process.exit(1) })
+} else start().catch(err => {
   log("ERROR", "Fatal startup error", err)
   process.exit(1)
 })

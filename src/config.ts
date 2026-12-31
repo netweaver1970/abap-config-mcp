@@ -1,10 +1,28 @@
 import * as fs from "fs"
 import * as path from "path"
 import * as os from "os"
+import { endpointUrl, normalizeInstance } from "./systems/endpoint"
+import { osStore, accountFor } from "./systems/credentials"
 
 export interface ConnectionConfig {
   id: string
+  /**
+   * Base URL. In the file it may be left out for host + instance (+ https / port): loadConfig fills it
+   * in. Give a URL when the system is reached through a web dispatcher or proxy on another box.
+   */
   url: string
+  /** Application server host, with `instance` (system number): the URL becomes http://host:80NN or https://host:443NN. */
+  host?: string
+  instance?: string
+  https?: boolean
+  /** Only for a non-standard ICM port. */
+  port?: number
+  /**
+   * Where the password is: "os" = the OS credential store (Keychain / Credential Manager / Secret
+   * Service, see src/systems/credentials.ts), set with `abap-config-mcp systems add|password`.
+   * Without it, `password` in this file (the old way). SAP_PASSWORD_<ID> in the environment wins over both.
+   */
+  credential?: "os"
   /** Shared logon only. For a per-user connection the file's value is ignored and the client's header user is used. */
   username: string
   password: string
@@ -86,6 +104,18 @@ export function connectionFromEnv(): ConnectionConfig | null {
   }
 }
 
+/**
+ * The file `abap-config-mcp systems` edits: ABAP_MCP_CONFIG, else the first existing file of the
+ * usual places, else ~/.abap-mcp/connections.json (never the working directory, which for a plugin
+ * is whatever project is open).
+ */
+export function systemsFilePath(): string {
+  const explicit = env("ABAP_MCP_CONFIG")
+  if (explicit) return explicit.replace(/^~(?=[\\/])/, os.homedir())
+  const home = [path.join(os.homedir(), ".abap-mcp", "connections.json"), path.join(os.homedir(), ".config", "abap-mcp", "connections.json")]
+  return home.find(p => fs.existsSync(p)) ?? home[0]
+}
+
 function resolveConfigPath(): string {
   const explicit = env("ABAP_MCP_CONFIG")
   if (explicit) return explicit.replace(/^~(?=\/)/, os.homedir())
@@ -137,6 +167,29 @@ export function loadConfig(): Config {
   if (badProtocol) {
     console.error(`Connection ${badProtocol.id}: unknown protocol ${JSON.stringify(badProtocol.protocol)} (use "adt" or "soap-rfc").`)
     process.exit(1)
+  }
+
+  // host + instance -> url; passwords from the OS store or the environment.
+  for (const c of _config.connections) {
+    try {
+      if (c.instance !== undefined) c.instance = normalizeInstance(c.instance)
+      c.url = endpointUrl(c, `Connection ${c.id}`)
+    } catch (e) {
+      console.error((e as Error).message)
+      process.exit(1)
+    }
+    const fromEnv = env(`SAP_PASSWORD_${c.id.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`)
+    if (fromEnv) c.password = fromEnv
+    else if (c.credential === "os" && c.logon !== "per-user") {
+      const store = osStore()
+      const pw = store?.get(accountFor(c.id, c.username))
+      if (pw === undefined) {
+        console.error(`Connection ${c.id}: no password for ${c.username} in the ${store?.name ?? "OS credential store (none found on this machine)"}. ` +
+          `Set it with: abap-config-mcp systems password ${c.id}`)
+        process.exit(1)
+      }
+      c.password = pw
+    }
   }
 
   // Shared connections log on with the file's user; a per-user one takes it from the client.
