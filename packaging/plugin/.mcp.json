@@ -2,7 +2,14 @@
   "mcpServers": {
     "abap": {
       "command": "node",
-      "args": ["${CLAUDE_PLUGIN_ROOT}/server/dist/stdio.js"]
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/server/dist/stdio.js"
+      ],
+      "env": {
+        "ABAP_MCP_CONFIG": "${user_config.config_file}",
+        "ABAP_MCP_MODE": "${user_config.mode}",
+        "ABAP_MCP_MAX_TIER": "${user_config.max_tier}"
+      }
     }
   }
 }

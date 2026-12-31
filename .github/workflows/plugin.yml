@@ -1,0 +1,48 @@
+name: Claude plugin and Desktop extension
+
+# On every published release: build the plugin, the Desktop extension (.mcpb) and the skill zip,
+# publish the plugin to the claude-plugin branch (what the marketplace in .claude-plugin/ installs),
+# and attach the .mcpb and skill zip to the release.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish, e.g. v2.5.0"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run package
+      - name: Validate the plugin
+        run: npx -y @anthropic-ai/claude-code plugin validate release/abap-config-marketplace/plugins/abap-config
+      - name: Publish the plugin to the claude-plugin branch
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          cd release/abap-config-marketplace/plugins/abap-config
+          git init -q -b claude-plugin
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -qm "abap-config plugin ${TAG}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" claude-plugin
+      - name: Attach the Desktop extension and skill to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: gh release upload "$TAG" release/*.mcpb release/*.zip --clobber
