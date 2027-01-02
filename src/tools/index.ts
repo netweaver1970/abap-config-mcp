@@ -29,6 +29,7 @@ import { registerGovernanceTools } from "../governance/tools"
 import { log } from "../connections"
 import { serverMode, wrapServerWithModeGating, GOVERNED_TOOLS } from "../mode"
 import { groupingServer, toolSurface, type ToolSurface } from "./toolGroups"
+import { buildCompactGroup, coreActions } from "./compactSurface"
 
 let _governedLogged = false
 
@@ -38,13 +39,16 @@ export function registerAllTools(server: McpServer, opts: { surface?: ToolSurfac
   // Outermost of all: the grouped surface (default) collects every tool that the layers below let
   // through and registers a dozen group tools with an action each — see toolGroups.ts.
   const surface = opts.surface ?? toolSurface()
-  const grouping = surface === "grouped" ? groupingServer(server) : undefined
+  // compact (spec 006): the same groups, most-used actions typed, the rest as signature lines
+  const core = surface === "compact" ? coreActions(serverMode()) : undefined
+  const grouping = surface === "legacy" ? undefined
+    : core ? groupingServer(server, (g, c) => buildCompactGroup(g, c, core)) : groupingServer(server)
   registerTools(grouping?.target ?? server)
   if (grouping) {
     const { groups, ungrouped } = grouping.flush()
     if (!_surfaceLogged) {
       _surfaceLogged = true
-      log("INFO", `Tools: ${groups.length} groups (${groups.map(g => `${g.name}: ${g.actions.length}`).join(", ")})` +
+      log("INFO", `Tools: ${groups.length} groups${core ? `, compact (core: ${[...core].join(", ") || "none"})` : ""} (${groups.map(g => `${g.name}: ${g.actions.length}`).join(", ")})` +
         (ungrouped.length ? `; not in a group, registered as they are: ${ungrouped.join(", ")}` : "") +
         `. ABAP_MCP_TOOLS=legacy gives the one-tool-per-operation names instead.`)
     }

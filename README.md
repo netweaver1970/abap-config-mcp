@@ -22,7 +22,7 @@ A few things I cared about while building it:
 - It runs the way your landscape needs it: on your own machine, as a shared server for a team, in Docker, or as a Claude Desktop extension.
 - Its engine can also sit behind SAP's MCP Gateway, so every call reaches SAP as the person who signed in ([5a](#5a-behind-saps-mcp-gateway-as-the-end-user)), and it installs through abapGit ([5b](#5b-installing-the-engine-with-abapgit)).
 
-The ABAP side is complete too: search, read, write, activate, ATC, unit tests, debugger, where-used, short dumps (writing and testing code in `legacy-adt` mode, see [Two ways to run it](#two-ways-to-run-it)). It offers 13 tools, one per area, each with an action (`ABAP_MCP_TOOLS=legacy` keeps the earlier one-tool-per-operation names); SQL and table reading stay off until you switch them on. It works from Claude, Cursor, Microsoft 365 Copilot or any other MCP client. More on the customizing engine in [docs/customizing-engine.md](docs/customizing-engine.md).
+The ABAP side is complete too: search, read, write, activate, ATC, unit tests, debugger, where-used, short dumps (writing and testing code in `legacy-adt` mode, see [Two ways to run it](#two-ways-to-run-it)). It offers 13 tools, one per area, each with an action (`ABAP_MCP_TOOLS=legacy` keeps the earlier one-tool-per-operation names, and `ABAP_MCP_TOOLS=compact` describes the same tools in a third of the tokens); SQL and table reading stay off until you switch them on. It works from Claude, Cursor, Microsoft 365 Copilot or any other MCP client. More on the customizing engine in [docs/customizing-engine.md](docs/customizing-engine.md).
 
 To try it: `npx -y -p abap-config-mcp abap-config-mcp-stdio`, or see [Install](#1-install) for Docker, the Claude Desktop extension or building it yourself.
 
@@ -846,6 +846,37 @@ against its action's own parameters.
 `ABAP_MCP_TOOLS=legacy` (or `"tools": "legacy"` in the server section of `connections.json`)
 registers the earlier surface instead: one tool per operation, under the names in the table and
 in the reference below.
+
+### Compact: the same tools in a third of the tokens
+
+Every client puts the whole tool list into every prompt. With the default surface that is about
+16,000 tokens in governed mode and 23,000 in legacy-adt mode. That slows down local models and fills
+small context windows. `ABAP_MCP_TOOLS=compact` (or `"tools": "compact"`) keeps the same groups,
+actions, read/write split and annotations, but describes them in far fewer tokens:
+
+| Mode | grouped | compact | legacy |
+|---|---|---|---|
+| governed | ~16,400 tokens | ~6,300 (−62%) | ~22,000 |
+| legacy-adt | ~23,400 tokens | ~7,900 (−66%) | ~32,700 |
+
+- **The most used actions keep their parameters in the schema**, each parameter described in one
+  sentence. In legacy-adt mode these are `abap_write` write, activate and create, `abap` source,
+  grep, search and table, `abap_debug` run_class, `customizing_write` create and `abap_test` unit.
+  Governed mode has its own list (source, grep, search, table, where_used, customizing create, copy,
+  status and describe, and the systems list). `data` query is added when the data tools are on.
+- **Every other action is one line**, `name(required, …)`, and takes its parameters in `args`:
+  `abap_write(action: "create_package", args: { "name": "ZPKG", "description": "…", "parentPackage": "Z" })`.
+- **`help` in every tool** gives an action's full description and parameters:
+  `abap_write(action: "help", about: "create_package")`. Without `about` it returns the group as the
+  default surface describes it.
+- **A parameter error answers with the action's help**, so the model can correct the call without
+  asking for help first.
+- The list is the same on every start, so local servers can reuse their prompt cache.
+
+Choose the typed actions with `ABAP_MCP_CORE` (comma-separated `group.action`, for example
+`customizing.read,customizing.describe,customizing_write.copy`) or `"core": [...]` in the server
+section. An empty value gives one line for every action. `npx tsx scripts/tool-surface-size.ts`
+prints the table above for the current code. Design and measurements: [spec 006](docs/specs/006-compact-tool-surface.md).
 
 | Tool | Actions (operation name under ABAP_MCP_TOOLS=legacy) |
 |---|---|

@@ -28,7 +28,7 @@ import { loadConfig } from "../config"
 import { checkArgs, SELF_CHECKED_TOOLS } from "./paramGuard"
 import { hintsFor, type ToolHints } from "./toolAnnotations"
 
-export type ToolSurface = "grouped" | "legacy"
+export type ToolSurface = "grouped" | "legacy" | "compact"
 
 /** ABAP_MCP_TOOLS, else "tools" in the server section of connections.json, else grouped. */
 export function toolSurface(): ToolSurface {
@@ -38,9 +38,9 @@ export function toolSurface(): ToolSurface {
   }
   if (raw === undefined || raw === null || raw === "") return "grouped"
   const v = String(raw).trim().toLowerCase()
-  if (v === "grouped" || v === "legacy") return v
+  if (v === "grouped" || v === "legacy" || v === "compact") return v
   throw new Error(`Reading the tool surface stopped: ABAP_MCP_TOOLS (or "tools" in connections.json) is ${JSON.stringify(raw)}, ` +
-    `and the only values are "grouped" and "legacy". Set one of them, or remove it to get the default, grouped.`)
+    `and the only values are "grouped", "compact" and "legacy". Set one of them, or remove it to get the default, grouped.`)
 }
 
 // ─── the catalog ─────────────────────────────────────────────────────────────
@@ -214,9 +214,9 @@ export function rewriteToolNames(text: string): string {
 // ─── building a group from collected tools ───────────────────────────────────
 
 type AnyFn = (...args: any[]) => any
-interface Collected { name: string; config: { title?: string; description?: string; inputSchema?: Record<string, z.ZodType>; annotations?: Record<string, unknown> }; handler: AnyFn }
+export interface Collected { name: string; config: { title?: string; description?: string; inputSchema?: Record<string, z.ZodType>; annotations?: Record<string, unknown> }; handler: AnyFn }
 
-const unwrap = (t: z.ZodType): z.ZodType => {
+export const unwrap = (t: z.ZodType): z.ZodType => {
   let f: any = t
   for (let i = 0; i < 4 && f; i++) {
     const kind = f?._zod?.def?.type
@@ -225,9 +225,9 @@ const unwrap = (t: z.ZodType): z.ZodType => {
   }
   return f as z.ZodType
 }
-const typeKey = (t: z.ZodType): string => { try { return JSON.stringify(z.toJSONSchema(unwrap(t), { unrepresentable: "any" })) } catch { return String(Math.random()) } }
+export const typeKey = (t: z.ZodType): string => { try { return JSON.stringify(z.toJSONSchema(unwrap(t), { unrepresentable: "any" })) } catch { return String(Math.random()) } }
 
-function actionShape(c: Collected, a: GroupAction): Record<string, z.ZodType> {
+export function actionShape(c: Collected, a: GroupAction): Record<string, z.ZodType> {
   const shape = { ...(c.config.inputSchema ?? {}) }
   for (const k of Object.keys(a.fixed ?? {})) delete shape[k]
   if (a.params) for (const k of Object.keys(shape)) if (k !== "connectionId" && !a.params.includes(k)) delete shape[k]
@@ -235,7 +235,7 @@ function actionShape(c: Collected, a: GroupAction): Record<string, z.ZodType> {
   return shape
 }
 
-function mergeHints(list: ToolHints[]): ToolHints {
+export function mergeHints(list: ToolHints[]): ToolHints {
   return {
     readOnlyHint: list.every(h => h.readOnlyHint),
     destructiveHint: list.some(h => !h.readOnlyHint && h.destructiveHint !== false),
@@ -243,9 +243,39 @@ function mergeHints(list: ToolHints[]): ToolHints {
   }
 }
 
-const firstSentences = (s: string, n: number) => {
+export const firstSentences = (s: string, n: number) => {
   const parts = s.replace(/\s+/g, " ").trim().match(/[^.!?]+[.!?]+(\s|$)|[^.!?]+$/g) ?? [s]
   return parts.slice(0, n).join("").trim()
+}
+
+/**
+ * The parameters of several actions as one schema: each optional, typed when every action agrees,
+ * described per action when they differ. `shorten` cuts each description (the compact surface).
+ */
+export function mergeParams(avail: GroupAction[], shapes: Map<string, Record<string, z.ZodType>>, shorten: (d: string) => string = d => d): Record<string, z.ZodType> {
+  const params = new Map<string, { types: Map<string, z.ZodType>; descs: Map<string, string[]> }>()
+  for (const a of avail) {
+    for (const [k, t] of Object.entries(shapes.get(a.action)!)) {
+      const p = params.get(k) ?? { types: new Map(), descs: new Map() }
+      p.types.set(typeKey(t), unwrap(t))
+      const d = shorten(rewriteToolNames((t as any).description ?? (unwrap(t) as any).description ?? ""))
+      p.descs.set(d, [...(p.descs.get(d) ?? []), a.action])
+      params.set(k, p)
+    }
+  }
+  const users = (k: string) => avail.filter(a => k in shapes.get(a.action)!).map(a => a.action)
+  const out: Record<string, z.ZodType> = {}
+  for (const [k, p] of params) {
+    const types = [...p.types.values()]
+    const base: z.ZodType = types.length === 1 ? types[0] : z.union(types as [z.ZodType, z.ZodType, ...z.ZodType[]])
+    const all = users(k)
+    const descs = [...p.descs.entries()]
+    const desc = descs.length === 1
+      ? (all.length === avail.length ? descs[0][0] : `${all.join(", ")}: ${descs[0][0]}`)
+      : descs.map(([d, acts]) => `${acts.join(", ")}: ${d}`).join(" | ")
+    out[k] = base.optional().describe(desc)
+  }
+  return out
 }
 
 export interface BuiltGroup {
@@ -261,30 +291,9 @@ export function buildGroup(g: GroupDef, collected: Map<string, Collected>): Buil
   if (!avail.length) return undefined
   const shapes = new Map(avail.map(a => [a.action, actionShape(collected.get(a.tool)!, a)]))
 
-  // merged parameters: optional, typed when every action agrees, described per action when they differ
-  const params = new Map<string, { types: Map<string, z.ZodType>; descs: Map<string, string[]> }>()
-  for (const a of avail) {
-    for (const [k, t] of Object.entries(shapes.get(a.action)!)) {
-      const p = params.get(k) ?? { types: new Map(), descs: new Map() }
-      p.types.set(typeKey(t), unwrap(t))
-      const d = rewriteToolNames((t as any).description ?? (unwrap(t) as any).description ?? "")
-      p.descs.set(d, [...(p.descs.get(d) ?? []), a.action])
-      params.set(k, p)
-    }
-  }
-  const users = (k: string) => avail.filter(a => k in shapes.get(a.action)!).map(a => a.action)
   const inputSchema: Record<string, z.ZodType> = {
     action: z.enum(avail.map(a => a.action) as [string, ...string[]]).describe(`What to do: ${avail.map(a => a.action).join(", ")} (see the tool description)`),
-  }
-  for (const [k, p] of params) {
-    const types = [...p.types.values()]
-    const base: z.ZodType = types.length === 1 ? types[0] : z.union(types as [z.ZodType, z.ZodType, ...z.ZodType[]])
-    const all = users(k)
-    const descs = [...p.descs.entries()]
-    const desc = descs.length === 1
-      ? (all.length === avail.length ? descs[0][0] : `${all.join(", ")}: ${descs[0][0]}`)
-      : descs.map(([d, acts]) => `${acts.join(", ")}: ${d}`).join(" | ")
-    inputSchema[k] = base.optional().describe(desc)
+    ...mergeParams(avail, shapes),
   }
 
   const lines = avail.map(a => {
@@ -329,7 +338,7 @@ export function buildGroup(g: GroupDef, collected: Map<string, Collected>): Buil
   }
 }
 
-function rewriteResult(result: any): any {
+export function rewriteResult(result: any): any {
   if (!result || !Array.isArray(result.content)) return result
   return { ...result, content: result.content.map((c: any) => c?.type === "text" && typeof c.text === "string" ? { ...c, text: rewriteToolNames(c.text) } : c) }
 }
@@ -338,7 +347,7 @@ function rewriteResult(result: any): any {
  * Wrap a server so registerTool() only collects; flush() then registers the groups on the real
  * server. A tool that is in no group is registered as it is (and logged), so nothing gets lost.
  */
-export function groupingServer(server: McpServer): { target: McpServer; flush: () => { groups: BuiltGroup[]; ungrouped: string[] } } {
+export function groupingServer(server: McpServer, build: (g: GroupDef, collected: Map<string, Collected>) => BuiltGroup | undefined = buildGroup): { target: McpServer; flush: () => { groups: BuiltGroup[]; ungrouped: string[] } } {
   const collected = new Map<string, Collected>()
   const target = new Proxy(server, {
     get(t, prop) {
@@ -352,7 +361,7 @@ export function groupingServer(server: McpServer): { target: McpServer; flush: (
   const flush = () => {
     const groups: BuiltGroup[] = []
     for (const g of TOOL_GROUPS) {
-      const b = buildGroup(g, collected)
+      const b = build(g, collected)
       if (!b) continue
       SELF_CHECKED_TOOLS.add(b.name)
       ;(server.registerTool as AnyFn).call(server, b.name, b.config, b.handler)

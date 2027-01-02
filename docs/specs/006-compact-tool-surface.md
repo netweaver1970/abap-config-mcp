@@ -1,6 +1,6 @@
 # 006: compact tool surface: a small typed core, the rest on request
 
-Status: design, 31 Dec 2026. Not built yet. Numbers below are measured on 2.5.0 (grouped surface) and
+Status: built, 31 Dec 2026 (`ABAP_MCP_TOOLS=compact`; see "As built" at the end). Design written the same day. Numbers below are measured on 2.5.0 (grouped surface) and
 on the Claude Code transcripts of the main developer machine.
 
 ## Why
@@ -217,3 +217,31 @@ empty list gives option E.
   argument.
 - **Options:** each option was rebuilt from the measured 2.5.0 list with that option's rules, and the
   result measured the same way. The real build will differ by a few percent.
+
+## As built (31 Dec 2026)
+
+Measured with `scripts/tool-surface-size.ts` (tools/list as compact JSON, 3.5 characters per token,
+data tools off):
+
+| Mode | grouped | compact | legacy |
+|---|---|---|---|
+| governed | 57,417 chars (~16,400 tok) | 21,912 (~6,300, −62%) | 76,840 (~22,000) |
+| legacy-adt | 81,850 chars (~23,400 tok) | 27,818 (~7,900, −66%) | 114,494 (~32,700) |
+
+That is a little above the estimates (−67% and −68%), mostly because one-line descriptions keep a
+whole first sentence (up to 100 characters) instead of a fixed short text. Differences from the
+design:
+
+- **Signature lines list only required parameters**, plus `…` when an action also has optional
+  ones (`copy(table, keyField, targetKey, …)`). Listing the optional ones too cost about 3,000
+  characters in legacy-adt mode; they are in `help` and in every parameter error.
+- **Sentences are cut by `firstSentence()`** in compactSurface.ts, which does not split after "e.g.",
+  "i.e.", "incl.", single letters or version numbers. The grouped surface still uses its own
+  splitter, unchanged, so its output stays byte-identical.
+- **`connectionId` is taken directly for every action**, core or not; everything else for a
+  signature action must be in `args`.
+- The group description has one line on how to call (`name(…) actions take args: {…}; … = optional,
+  see help.`) instead of a paragraph.
+
+Still open from the build plan: the abapbench comparison of grouped and compact (step 6), and the
+note in the Hermes and local-model setup (step 7, second half).
